@@ -3,17 +3,29 @@ import { DEMO_PRODUCTS as products, PRODUCT_CATEGORIES, formatAED as formatPrice
 import type { Product } from '@nova/shared'
 import './App.css'
 
-const suggestedAreas = [
-  { name: 'وسط دبي', address: 'منطقة مقترحة — ليست فرعاً مؤكداً', hours: 'يُحدّد نطاق التغطية لاحقاً' },
-  { name: 'دبي مارينا', address: 'منطقة مقترحة — ليست فرعاً مؤكداً', hours: 'يُحدّد نطاق التغطية لاحقاً' },
+const businessBranches = [
+  {
+    name: 'متجر الورد والهدايا',
+    detail: 'باقات ورد ونباتات وهدايا للمناسبات، مع كتالوج وأسعار تجريبية بانتظار اعتماد المنتجات الفعلية.',
+    number: '01',
+    href: '#shop',
+    action: 'استكشف المتجر',
+  },
+  {
+    name: 'تنسيق الحدائق والمناظر الطبيعية',
+    detail: 'قسم مستقل لأعمال الأشجار والعشب الصناعي وتنسيق الزهور؛ تُضاف إليه صور المشاريع المنفذة بعد استلامها.',
+    number: '02',
+    href: '#landscape',
+    action: 'استكشف أعمال التنسيق',
+  },
 ]
 
 const occasions = ['عيد ميلاد', 'ذكرى جميلة', 'شكر وتقدير', 'هدية للشركات']
 
 const serviceIdeas = [
-  { title: 'حدائق الفلل والشرفات', detail: 'تصميم المساحات الخارجية واختيار النباتات المناسبة للموقع.', icon: '01' },
-  { title: 'النباتات والري', detail: 'تصور للتشجير والعشب وأنظمة الري والعناية الدورية.', icon: '02' },
-  { title: 'الفعاليات والشركات', detail: 'تنسيقات زهرية للمناسبات والاستقبال والهدايا المؤسسية.', icon: '03' },
+  { title: 'الأشجار والحدائق', detail: 'تنسيق الحدائق وزراعة الأشجار للفلل والمساحات الخارجية.', icon: '01' },
+  { title: 'العشب الصناعي', detail: 'خدمة مقترحة لتركيب العشب الصناعي؛ تفاصيل التنفيذ والتغطية بانتظار اعتماد الشركة.', icon: '02' },
+  { title: 'الزهور وتنسيق المساحات', detail: 'تنسيق الزهور للمساحات والمناسبات، إلى جانب متجر الباقات والهدايا.', icon: '03' },
 ]
 
 function loadSavedCart(): Record<number, number> {
@@ -193,8 +205,8 @@ function App() {
 
         <nav className={menuOpen ? 'nav nav-open' : 'nav'} aria-label="التنقل الرئيسي">
           <a href="#shop" onClick={closeMenu}>تسوق الورد</a>
-          <a href="#landscape" onClick={closeMenu}>المناظر الطبيعية</a>
-          <a href="#branches" onClick={closeMenu}>مناطق دبي</a>
+          <a href="#landscape" onClick={closeMenu}>تنسيق الحدائق</a>
+          <a href="#branches" onClick={closeMenu}>فروع نوفا</a>
           <a href="#about" onClick={closeMenu}>عن نوفا</a>
         </nav>
 
@@ -381,32 +393,32 @@ function App() {
 
         <section className="landscape-section" id="landscape">
           <div className="landscape-copy reveal">
-            <p className="eyebrow light"><span /> تصوّر خدمات دبي</p>
+            <p className="eyebrow light"><span /> فرع تنسيق الحدائق والمناظر الطبيعية</p>
             <h2>حديقتك، على ذوقك.</h2>
-            <p>مقترحات لتنسيق الحدائق والشرفات والتشجير والري؛ تعتمد الشركة الخدمات ونطاق التنفيذ قبل عرضها.</p>
+            <p>الأشجار والعشب الصناعي والزهور ضمن قسم مستقل لأعمال تنسيق المساحات. تفاصيل الخدمات ونطاق التنفيذ تُعتمد من الشركة قبل استقبال الطلبات.</p>
             <a className="button button-light" href="#services">استكشف الأفكار <span>←</span></a>
           </div>
-          <div className="landscape-gallery reveal" aria-label="صور إلهامية لتنسيق النباتات والمساحات">
+          <div className="landscape-gallery reveal" aria-label="صور إلهامية وليست مشاريع موثقة للشركة">
             <div className="landscape-card landscape-main">
               <img src="/images/garden-event.jpg" alt="تنسيق حدائق وأزهار لمساحة خارجية" loading="lazy" />
-              <span>إلهام لمساحة خارجية</span>
+              <span>إلهام للحدائق والأشجار</span>
             </div>
             <div className="landscape-card landscape-small">
               <img src="/images/botanical-leaves.jpg" alt="أوراق نباتات خضراء كثيفة" loading="lazy" />
-              <span>تفاصيل نباتية</span>
+              <span>تفاصيل نباتية · صورة إلهامية</span>
             </div>
             <div className="landscape-card landscape-wide">
               <img src="/images/bouquet-editorial.jpg" alt="تنسيق نباتي طبيعي" loading="lazy" />
-              <span>تنسيقات زهرية</span>
+              <span>إلهام لتنسيق الزهور</span>
             </div>
           </div>
         </section>
 
         <section className="service-ideas" id="services" aria-labelledby="services-title">
           <div className="service-heading reveal">
-            <p className="eyebrow"><span /> خيارات مقترحة للمشروع</p>
-            <h2 id="services-title">أفكار لتنسيق المساحات</h2>
-            <p>مقترحات يمكن اعتمادها بعد تأكيد الخدمات التي تقدمها الشركة.</p>
+            <p className="eyebrow"><span /> خدمات فرع تنسيق الحدائق</p>
+            <h2 id="services-title">الأشجار والعشب والزهور</h2>
+            <p>هذه فئات مبنية على وصف العميل، وتحتاج تفاصيل التنفيذ والأسعار وصور الأعمال الفعلية قبل النشر التجاري.</p>
           </div>
           <div className="service-grid">
             {serviceIdeas.map((service) => (
@@ -423,22 +435,21 @@ function App() {
         <section className="branches-section" id="branches">
           <div className="section-heading reveal">
             <div>
-              <p className="eyebrow"><span /> دبي، الإمارات</p>
-              <h2>مناطق مقترحة</h2>
+              <p className="eyebrow"><span /> قسمان لنشاط الشركة</p>
+              <h2>فرعا نوفا</h2>
             </div>
           </div>
-          <p className="branch-disclaimer">المناطق أدناه أمثلة لتصور التغطية فقط، وليست فروعاً فعلية أو تأكيداً لخدمة التوصيل.</p>
+          <p className="branch-disclaimer">المقصود هنا فرعا النشاط المذكوران في وصف المشروع، وليس عناوين فروع جغرافية. بيانات المتجر والأعمال ما زالت تجريبية.</p>
           <div className="branch-grid">
-            {suggestedAreas.map((branch) => (
+            {businessBranches.map((branch) => (
               <article className="branch-card" key={branch.name}>
-                <div className="branch-map">
-                  <div className="map-lines" />
-                  <span className="map-pin">ن</span>
+                <div className={`branch-visual branch-visual-${branch.number}`} aria-hidden="true">
+                  <span>{branch.number}</span>
                 </div>
                 <div className="branch-info">
                   <h3>{branch.name}</h3>
-                  <p>{branch.address}</p>
-                  <p>{branch.hours}</p>
+                  <p>{branch.detail}</p>
+                  <a href={branch.href}>{branch.action} <span aria-hidden="true">←</span></a>
                 </div>
               </article>
             ))}
@@ -472,9 +483,7 @@ function App() {
                   <option value="" disabled>اختر ما يناسبك</option>
                   <option value="باقة لمناسبة">باقة لمناسبة</option>
                   <option value="هدايا للشركات">هدايا للشركات</option>
-                  <option value="حدائق الفلل والشرفات">حدائق الفلل والشرفات</option>
-                  <option value="النباتات والري">النباتات والري</option>
-                  <option value="الفعاليات والشركات">الفعاليات والشركات</option>
+                  {serviceIdeas.map((service) => <option key={service.title} value={service.title}>{service.title}</option>)}
                   {occasions.map((occasion) => <option key={occasion} value={`باقة ${occasion}`}>باقة · {occasion}</option>)}
                 </select>
               </label>
@@ -493,8 +502,8 @@ function App() {
         <p>ورد وتنسيق مساحات<br />دبي، الإمارات العربية المتحدة</p>
         <div className="footer-links">
           <a href="#shop">المنتجات</a>
-          <a href="#landscape">المشاتل والمناظر</a>
-          <a href="#branches">مناطق مقترحة</a>
+          <a href="#landscape">تنسيق الحدائق</a>
+          <a href="#branches">فرعا النشاط</a>
         </div>
         <small className="copyright">© 2026 زهور نوفا</small>
       </footer>
