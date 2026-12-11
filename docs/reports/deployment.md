@@ -22,3 +22,5 @@ GitHub Actions uses `npm ci` and `npm run check`. The workflow runs after commit
 ## Current status
 
 The project is prepared for this connection, but a Cloudflare project and public URL do not exist yet. They require authorization in the owner's Cloudflare account. The API is not deployed by Pages.
+
+The private GitHub repository is connected and pushes to `main` succeed. GitHub Actions currently cannot start jobs because GitHub reports a billing or spending-limit issue on the account; the project checks pass locally with `npm run check`. Resolve the account notice under GitHub Billing & plans before expecting CI checks to run.
