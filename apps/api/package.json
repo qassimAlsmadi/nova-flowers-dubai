@@ -1,0 +1,13 @@
+{
+  "name": "@nova/api",
+  "private": true,
+  "version": "1.2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/server.mjs",
+    "start": "node src/server.mjs"
+  },
+  "dependencies": {
+    "@nova/shared": "*"
+  }
+}

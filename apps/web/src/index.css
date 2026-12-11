@@ -1,0 +1,35 @@
+:root {
+  --color-paper: #fbf7f4;
+  --color-ink: #342832;
+  --color-plum: #714052;
+  --color-plum-dark: #4a303e;
+  --color-rose: #b86176;
+  --color-leaf: #3e594b;
+  --color-sage: #e6ede5;
+  --color-blush: #f3e7e8;
+  --color-gold: #b58b5d;
+  font-family: "Alexandria", Tahoma, Arial, "Segoe UI", sans-serif;
+  color: var(--color-ink);
+  background: var(--color-paper);
+  font-size: 16px;
+  line-height: 1.65;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+@font-face {
+  font-family: "Alexandria";
+  src: url("/fonts/alexandria-arabic.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; min-width: 0; }
+button, input, textarea, select { font: inherit; }
+a { color: inherit; text-decoration: none; }
+button, a { -webkit-tap-highlight-color: transparent; }

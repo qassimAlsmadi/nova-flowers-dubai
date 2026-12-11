@@ -1,0 +1,12 @@
+{
+  "name": "@nova/shared",
+  "private": true,
+  "version": "1.2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.mts",
+      "import": "./src/index.mjs"
+    }
+  }
+}
