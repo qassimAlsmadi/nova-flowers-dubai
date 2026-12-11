@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { DEMO_PRODUCTS as products, PRODUCT_CATEGORIES, formatAED as formatPrice } from '@nova/shared'
 import type { Product } from '@nova/shared'
+import AdminDashboard from './AdminDashboard'
 import './App.css'
 
 const businessBranches = [
@@ -78,7 +79,7 @@ function loadSavedFavorites(): Set<number> {
   }
 }
 
-function App() {
+function StorefrontApp() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [cartOpen, setCartOpen] = useState(false)
   const [activeCategory, setActiveCategory] = useState('الكل')
@@ -562,6 +563,13 @@ function App() {
       {cartMessage && <div className="toast" role="status">{cartMessage}</div>}
     </div>
   )
+}
+
+function App() {
+  if (window.location.pathname === '/admin' || window.location.pathname.startsWith('/admin/')) {
+    return <AdminDashboard />
+  }
+  return <StorefrontApp />
 }
 
 export default App
