@@ -41,6 +41,7 @@ npm run build
 
 التفاصيل في [دليل بنية المشروع](docs/PROJECT_STRUCTURE.md).
 وللاطلاع على تحليل طلب العميل وما ينقص قبل التشغيل الحقيقي، راجع [تقرير المتطلبات](docs/reports/client-requirements.md).
+تفاصيل لوحة الإدارة والمدفوعات والتوصيل والمحاسبة في [متطلبات التجارة والتشغيل](docs/reports/commerce-dashboard-requirements.md).
 
 ## النشر المجاني
 
