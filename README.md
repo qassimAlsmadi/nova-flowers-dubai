@@ -45,6 +45,7 @@ npm run build
 - `docs/reports/` — تقارير المعمارية والجودة والأمان والنشر.
 
 التفاصيل في [دليل بنية المشروع](docs/PROJECT_STRUCTURE.md).
+نقطة البداية لأي ذكاء اصطناعي أو مطور لاحق: [AGENTS.md](AGENTS.md) وسجل الإنجازات [ACHIEVEMENTS.md](ACHIEVEMENTS.md).
 وللاطلاع على تحليل طلب العميل وما ينقص قبل التشغيل الحقيقي، راجع [تقرير المتطلبات](docs/reports/client-requirements.md).
 تفاصيل لوحة الإدارة والمدفوعات والتوصيل والمحاسبة في [متطلبات التجارة والتشغيل](docs/reports/commerce-dashboard-requirements.md).
 

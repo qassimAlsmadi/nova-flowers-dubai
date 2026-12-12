@@ -263,6 +263,8 @@ if (!databaseUrl) {
     assert.equal(data.newOrdersToday, 1)
     assert.equal(data.recentOrders.length > 0, true)
     assert.equal(typeof data.lowStockCount, 'number')
+    assert.equal(Array.isArray(data.dailySales), true)
+    assert.equal(Array.isArray(data.topProducts), true)
 
     const reports = await adminRequest('/api/v1/admin/reports', { session })
     assert.equal(reports.status, 200)
@@ -270,5 +272,22 @@ if (!databaseUrl) {
     assert.equal(report.period, '7d')
     assert.equal(typeof report.gross_sales_cents, 'number')
     assert.equal(typeof report.customer_count, 'number')
+    assert.equal(Array.isArray(report.daily), true)
+    assert.equal(Array.isArray(report.statusCounts), true)
+    assert.equal(Array.isArray(report.topProducts), true)
+
+    const settings = await adminRequest('/api/v1/admin/settings', { session })
+    assert.equal(settings.status, 200)
+    const settingsData = await settings.json()
+    assert.equal(settingsData.providers.payments.length >= 8, true)
+    assert.equal(settingsData.providers.delivery.length >= 6, true)
+    assert.equal(settingsData.providers.accounting.length >= 4, true)
+
+    const saveSetting = await adminRequest('/api/v1/admin/settings', {
+      method: 'PATCH',
+      session,
+      body: { key: 'payments', value: { provider: 'paytabs', status: 'pending_credentials' } },
+    })
+    assert.equal(saveSetting.status, 200)
   })
 }

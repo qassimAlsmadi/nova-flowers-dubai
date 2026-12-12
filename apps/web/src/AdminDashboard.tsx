@@ -61,6 +61,8 @@ interface DashboardData {
   lowStockCount: number
   outOfStockCount: number
   recentOrders: AdminOrder[]
+  dailySales: { label: string; sales_cents: number; orders_count: number }[]
+  topProducts: { name: string; quantity: number; revenue_cents: number }[]
 }
 
 const apiBase = import.meta.env.VITE_API_BASE_URL ?? ''
@@ -104,7 +106,7 @@ const sectionTitles: Record<ViewKey, { title: string; description: string }> = {
   customers: { title: 'العملاء', description: 'سجل العملاء وطلبات الاستفسار.' },
   delivery: { title: 'التوصيل', description: 'خدمات التوصيل ومتابعة الشحنات.' },
   accounting: { title: 'المحاسبة', description: 'حالة الربط المحاسبي وخطوات التكامل المقترحة.' },
-  reports: { title: 'التقارير', description: 'مؤشرات مالية وتشغيلية تجريبية.' },
+  reports: { title: 'التقارير', description: 'مؤشرات مالية وتشغيلية مبنية على سجلات المتجر.' },
   settings: { title: 'الإعدادات', description: 'إعدادات المتجر والتكاملات والصلاحيات.' },
 }
 
@@ -154,6 +156,33 @@ const orderStatusLabels: Record<string, string> = {
   cancelled: 'ملغي',
 }
 
+function SalesChart({ points }: { points: { label: string; sales_cents: number; orders_count: number }[] }) {
+  const values = points.map((point) => point.sales_cents / 100)
+  const max = Math.max(100, ...values)
+  const width = 620
+  const height = 150
+  const left = 8
+  const top = 8
+  const step = points.length > 1 ? (width - left * 2) / (points.length - 1) : 0
+  const coordinates = values.map((value, index) => ({
+    x: left + step * index,
+    y: top + height - (value / max) * (height - top),
+  }))
+  const line = coordinates.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' ')
+  const area = coordinates.length ? `${line} L ${coordinates[coordinates.length - 1].x} ${height + top} L ${coordinates[0].x} ${height + top} Z` : ''
+  return <div className="sales-chart" aria-label="مخطط مبيعات آخر 7 أيام">
+    <div className="chart-y-labels"><span>{Math.round(max)} د.إ</span><span>{Math.round(max / 2)} د.إ</span><span>0</span></div>
+    <svg viewBox={`0 0 ${width} ${height + top * 2}`} preserveAspectRatio="none" role="img">
+      <defs><linearGradient id="salesFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#ad6a7d" stopOpacity=".22" /><stop offset="100%" stopColor="#ad6a7d" stopOpacity=".02" /></linearGradient></defs>
+      {[36, 84, 132].map((y) => <line className="chart-gridline" key={y} x1="0" x2={width} y1={y} y2={y} />)}
+      {area && <path className="chart-area" d={area} />}
+      {line && <path className="chart-line" d={line} />}
+      {coordinates.map((point, index) => <g key={`${points[index]?.label}-${index}`}><circle className="chart-dot" cx={point.x} cy={point.y} r="4" /><title>{points[index]?.label}: {formatAED(points[index]?.sales_cents / 100)} · {points[index]?.orders_count} طلبات</title></g>)}
+    </svg>
+    <div className="chart-x-labels">{points.map((point, index) => <span key={`${point.label}-${index}`}>{point.label}</span>)}</div>
+  </div>
+}
+
 function Overview({ setView, refreshKey }: { setView: (view: ViewKey) => void; refreshKey: number }) {
   const dashboard = useAdminResource<DashboardData>('/api/v1/admin/dashboard', refreshKey)
   const inventory = useAdminResource<{ inventory: AdminProduct[] }>('/api/v1/admin/inventory', refreshKey)
@@ -186,7 +215,7 @@ function Overview({ setView, refreshKey }: { setView: (view: ViewKey) => void; r
       <div className="admin-overview-grid">
         <section className="admin-panel sales-panel">
           <div className="panel-heading"><div><h3>مبيعات اليوم</h3><p>مجموع الطلبات غير الملغاة</p></div><strong>{formatCents(sales)}</strong></div>
-          <div className="live-summary"><span><Icon name="orders" size={18} /> {orderCount} طلبات اليوم</span><span><Icon name="warning" size={18} /> {dashboard.data?.lowStockCount ?? 0} منتجات عند حد التنبيه أو أقل</span></div>
+          <SalesChart points={dashboard.data?.dailySales ?? []} />
           {(dashboard.loading || dashboard.error) && <p className="resource-message">{dashboard.loading ? 'جارٍ تحميل المؤشرات…' : dashboard.error}</p>}
         </section>
         <section className="admin-panel tasks-panel">
@@ -209,6 +238,7 @@ function Overview({ setView, refreshKey }: { setView: (view: ViewKey) => void; r
         <div><strong>اربط حسابات متجرك بالمحاسبة</strong><p>جهّز مزامنة المبيعات والرسوم والمرتجعات بعد تحديد برنامج المحاسبة.</p></div>
         <button className="admin-button admin-button-dark" type="button" onClick={() => setView('accounting')}>استكشف الربط <Icon name="arrow" size={16} /></button>
       </div>
+      {dashboard.data?.topProducts?.length ? <section className="admin-panel top-products-panel"><div className="panel-heading"><div><h3>توصيات وفرص المبيعات</h3><p>الأصناف الأعلى إيراداً خلال 7 أيام</p></div><button className="admin-text-button" type="button" onClick={() => setView('reports')}>عرض التقرير <Icon name="chevron" size={15} /></button></div><div className="top-products">{dashboard.data.topProducts.slice(0, 4).map((product, index) => <div className="top-product-row" key={product.name}><span>{String(index + 1).padStart(2, '0')}</span><div><strong>{product.name}</strong><small>{product.quantity} قطعة مباعة</small></div><strong>{formatCents(product.revenue_cents)}</strong></div>)}</div></section> : null}
     </>
   )
 }
@@ -244,7 +274,8 @@ function DataPage({ view, setView, csrfToken, refreshKey, onMutated, initialSear
   const productsResource = useAdminResource<{ products: AdminProduct[] }>('/api/v1/admin/products', refreshKey, view === 'products')
   const customersResource = useAdminResource<{ customers: { id: string; name: string; phone: string; order_count: number }[] }>('/api/v1/admin/customers', refreshKey, view === 'customers')
   const inquiriesResource = useAdminResource<{ inquiries: AdminInquiry[] }>('/api/v1/admin/inquiries', refreshKey, view === 'customers')
-  const reportsResource = useAdminResource<{ orders_count: number; gross_sales_cents: number; paid_sales_cents: number; customer_count: number }>('/api/v1/admin/reports', refreshKey, view === 'reports')
+  const reportsResource = useAdminResource<{ orders_count: number; gross_sales_cents: number; paid_sales_cents: number; customer_count: number; cancelled_count: number; average_order_cents: number; daily: { label: string; sales_cents: number; orders_count: number }[]; statusCounts: { status: string; count: number }[]; topProducts: { name: string; quantity: number; revenue_cents: number }[] }>('/api/v1/admin/reports', refreshKey, view === 'reports')
+  const settingsResource = useAdminResource<{ settings: Record<string, unknown>; providers: { payments: { id: string; name: string; methods: string[] }[]; delivery: { id: string; name: string; scope: string }[]; accounting: { id: string; name: string }[] } }>('/api/v1/admin/settings', refreshKey, view === 'delivery' || view === 'accounting' || view === 'settings')
   const mutate = async (path: string, method: 'POST' | 'PATCH', body: unknown): Promise<boolean> => {
     setNotice('')
     setFormError('')
@@ -269,6 +300,7 @@ function DataPage({ view, setView, csrfToken, refreshKey, onMutated, initialSear
 
   if (view === 'accounting') return <div className="accounting-page">
     <section className="accounting-status-panel"><div className="accounting-icon-large"><Icon name="accounting" size={28} /></div><div className="accounting-status-copy"><span className="connection-status"><i /> غير مرتبط</span><h3>ربط المحاسبة بخطوات آمنة</h3><p>لا يوجد برنامج محاسبة محدد أو حساب تاجر متصل حالياً. هذه الشاشة تعرض مسار الربط المقترح فقط.</p></div><button className="admin-button admin-button-outline" type="button" onClick={() => setView('settings')}>إعداد التكامل <Icon name="chevron" size={16} /></button></section>
+    {settingsResource.loading ? <p className="resource-message">جارٍ تحميل أنظمة المحاسبة…</p> : <div className="provider-grid">{settingsResource.data?.providers.accounting.map((provider) => <article className="provider-card" key={provider.id}><span className="provider-logo">{provider.name.slice(0, 1)}</span><div><strong>{provider.name}</strong><p>ربط المبيعات والضريبة والرسوم والمرتجعات</p></div><button type="button" className="admin-button admin-button-outline" onClick={() => void mutate('/api/v1/admin/settings', 'PATCH', { key: 'accounting', value: { provider: provider.id, name: provider.name, status: 'pending_credentials' } })}>اختيار النظام</button></article>)}</div>}
     <div className="accounting-steps">{[
       ['01', 'اختيار النظام', 'تحديد البرنامج المحاسبي وطريقة الربط المناسبة.'],
       ['02', 'مطابقة الحسابات', 'ربط المبيعات والضريبة والرسوم والتوصيل والمرتجعات ببنودها.'],
@@ -281,11 +313,40 @@ function DataPage({ view, setView, csrfToken, refreshKey, onMutated, initialSear
 
   if (view === 'customers') return <div className="crm-stack"><div className="admin-panel data-panel"><div className="data-panel-head"><div><h3>العملاء</h3><p>بيانات أساسية لازمة للطلبات؛ لا توجد أدوات تسويق أو تصدير جماعي.</p></div><span className="demo-pill">بيانات المتجر</span></div>{customersResource.error ? <p className="resource-message">{customersResource.error}</p> : customersResource.loading ? <p className="resource-message">جارٍ تحميل العملاء…</p> : <><div className="customer-metrics"><article><span>إجمالي العملاء</span><strong>{customersResource.data?.customers.length ?? 0}</strong></article><article><span>طلبات مسجلة</span><strong>{customersResource.data?.customers.reduce((sum, item) => sum + item.order_count, 0) ?? 0}</strong></article><article><span>موافقة الخصوصية</span><strong>مسجلة</strong></article></div><div className="customer-list">{customersResource.data?.customers.map((customer) => <div className="customer-row" key={customer.id}><span className="customer-avatar">{customer.name.charAt(0)}</span><strong>{customer.name}</strong><span>{customer.order_count} طلب</span><span className="table-muted" dir="ltr">{customer.phone}</span></div>)}</div></>}</div><div className="admin-panel data-panel"><div className="data-panel-head"><div><h3>استفسارات العملاء</h3><p>البيانات الشخصية متاحة لموظفي الإدارة المصرح لهم فقط.</p></div></div>{inquiriesResource.error ? <p className="resource-message">{inquiriesResource.error}</p> : inquiriesResource.loading ? <p className="resource-message">جارٍ تحميل الاستفسارات…</p> : inquiriesResource.data?.inquiries.length ? <div className="inquiry-list">{inquiriesResource.data.inquiries.map((inquiry) => <article className="inquiry-row" key={inquiry.id}><div><strong>{inquiry.customer_name} · {inquiry.topic}</strong><small dir="ltr">{inquiry.customer_phone}</small><p>{inquiry.message}</p></div><select aria-label={`حالة استفسار ${inquiry.customer_name}`} value={inquiry.status} onChange={(event) => void mutate(`/api/v1/admin/inquiries/${inquiry.id}`, 'PATCH', { status: event.target.value })}><option value="new">جديد</option><option value="in_progress">قيد المتابعة</option><option value="resolved">تم الحل</option><option value="closed">مغلق</option></select></article>)}</div> : <p className="empty-table">لا توجد استفسارات مسجلة.</p>}</div></div>
 
-  if (view === 'delivery') return <div className="admin-panel data-panel"><div className="data-panel-head"><div><h3>إدارة التوصيل</h3><p>لا يوجد مزود توصيل مربوط بعد.</p></div><span className="connection-status"><i /> غير مرتبط</span></div><div className="delivery-options">{[['توصيل اليوم نفسه', 'متاح بعد اختيار شركة التوصيل وتأكيد التغطية.'], ['توصيل اليوم التالي', 'تحدد المدن والأسعار من اتفاقية المزود.'], ['موعد يختاره العميل', 'يتطلب API يدعم الفترات والسعة المتاحة.']].map(([heading, detail]) => <article key={heading}><span className="delivery-icon"><Icon name="delivery" /></span><div><strong>{heading}</strong><p>{detail}</p></div></article>)}</div><button className="admin-button admin-button-outline" type="button" onClick={() => setView('settings')}>إعداد مزود التوصيل <Icon name="chevron" size={16} /></button></div>
+  if (view === 'delivery') return <div className="commerce-page">
+    <section className="admin-panel data-panel"><div className="data-panel-head"><div><h3>مزودو التوصيل في الإمارات</h3><p>اختر المزود واحفظ التفضيل؛ لا تُرسل شحنات حتى تفعيل حساب مزود فعلي.</p></div><span className="connection-status"><i /> غير مربوط</span></div>
+      {settingsResource.loading ? <p className="resource-message">جارٍ تحميل خيارات التوصيل…</p> : <div className="provider-grid">{settingsResource.data?.providers.delivery.map((provider) => <article className="provider-card" key={provider.id}><span className="provider-logo">{provider.name.slice(0, 1)}</span><div><strong>{provider.name}</strong><p>{provider.scope}</p></div><button type="button" className="admin-button admin-button-outline" onClick={() => void mutate('/api/v1/admin/settings', 'PATCH', { key: 'delivery', value: { provider: provider.id, name: provider.name, status: 'pending_credentials' } })}>اختيار المزود</button></article>)}</div>}
+      <div className="delivery-options">{[['توصيل اليوم نفسه', 'يفعّل بعد التحقق من تغطية الرمز البريدي والسعة المتاحة.'], ['توصيل اليوم التالي', 'يجب تحديد مدينة الاستلام والتسليم وتكلفة المزود.'], ['موعد يختاره العميل', 'يتطلب مزامنة الفترات المتاحة قبل الدفع النهائي.']].map(([heading, detail]) => <article key={heading}><span className="delivery-icon"><Icon name="delivery" /></span><div><strong>{heading}</strong><p>{detail}</p></div></article>)}</div>
+    </section>
+  </div>
 
-  if (view === 'reports') return <div className="reports-grid">{reportsResource.error ? <p className="resource-message">{reportsResource.error}</p> : reportsResource.loading ? <p className="resource-message">جارٍ تحميل التقارير…</p> : <>{[['إجمالي المبيعات غير الملغاة', formatCents(reportsResource.data?.gross_sales_cents ?? 0), 'آخر 7 أيام'], ['المبالغ المدفوعة', formatCents(reportsResource.data?.paid_sales_cents ?? 0), 'من الطلبات المسجلة كمدفوعة'], ['الطلبات', String(reportsResource.data?.orders_count ?? 0), 'آخر 7 أيام'], ['العملاء', String(reportsResource.data?.customer_count ?? 0), 'للطلبات ضمن الفترة']].map(([heading, value, caption]) => <article className="admin-panel report-card" key={heading}><span>{heading}</span><strong>{value}</strong><p>{caption}</p></article>)}</>}<p className="report-disclaimer">هذه أرقام تشغيلية وليست قائمة أرباح وخسائر محاسبية. لا توجد مزامنة دفع أو محاسبة حتى ربط المزود وإدخال الرسوم والتكاليف.</p></div>
+  if (view === 'reports') return <div className="reports-page">
+    {reportsResource.error ? <p className="resource-message">{reportsResource.error}</p> : reportsResource.loading ? <p className="resource-message">جارٍ تحميل التقارير…</p> : <>
+      <div className="reports-grid">{[
+        ['إجمالي المبيعات غير الملغاة', formatCents(reportsResource.data?.gross_sales_cents ?? 0), 'آخر 7 أيام'],
+        ['المبالغ المسجلة كمدفوعة', formatCents(reportsResource.data?.paid_sales_cents ?? 0), 'حسب حالة الطلب'],
+        ['متوسط قيمة الطلب', formatCents(reportsResource.data?.average_order_cents ?? 0), 'غير الملغاة'],
+        ['العملاء الفريدون', String(reportsResource.data?.customer_count ?? 0), 'للطلبات ضمن الفترة'],
+      ].map(([heading, value, caption]) => <article className="admin-panel report-card" key={heading}><span>{heading}</span><strong>{value}</strong><p>{caption}</p></article>)}</div>
+      <div className="analytics-grid">
+        <section className="admin-panel report-chart-panel"><div className="panel-heading"><div><h3>اتجاه المبيعات</h3><p>مبيعات آخر 7 أيام بالدرهم الإماراتي</p></div><span className="report-badge">7 أيام</span></div><SalesChart points={reportsResource.data?.daily ?? []} /></section>
+        <section className="admin-panel report-chart-panel"><div className="panel-heading"><div><h3>المنتجات الأعلى إيراداً</h3><p>حسب الطلبات غير الملغاة</p></div></div><div className="top-products">{reportsResource.data?.topProducts.map((product, index) => { const max = reportsResource.data?.topProducts[0]?.revenue_cents || 1; return <div className="top-product-row" key={product.name}><span>{String(index + 1).padStart(2, '0')}</span><div><strong>{product.name}</strong><small>{product.quantity} قطعة</small><i><b style={{ width: `${Math.max(6, product.revenue_cents / max * 100)}%` }} /></i></div><strong>{formatCents(product.revenue_cents)}</strong></div> })}{!reportsResource.data?.topProducts.length && <p className="empty-table">لا توجد بيانات منتجات ضمن الفترة.</p>}</div></section>
+      </div>
+      <section className="admin-panel funnel-panel"><div className="panel-heading"><div><h3>حالة الطلبات</h3><p>توزيع الطلبات خلال 7 أيام</p></div></div><div className="status-funnel">{(reportsResource.data?.statusCounts ?? []).map((item) => <div className="funnel-row" key={item.status}><span>{orderStatusLabels[item.status] ?? item.status}</span><i><b style={{ width: `${Math.max(4, item.count / Math.max(1, reportsResource.data?.orders_count ?? 1) * 100)}%` }} /></i><strong>{item.count}</strong></div>)}</div></section>
+      <p className="report-disclaimer"><strong>وضوح التقرير:</strong> هذه مؤشرات تشغيلية وليست قائمة أرباح وخسائر أو تسويات ضريبية. لا تُستخرج التكلفة والربح والضريبة والمرتجعات إلا بعد ربط المحاسبة والدفع.</p>
+    </>}
+  </div>
 
-  if (view === 'settings') return <div className="settings-list">{[['بيانات المتجر', 'اسم النشاط، العملة، ومعلومات التواصل'], ['المستخدمون والصلاحيات', 'إضافة أعضاء الفريق وتحديد ما يمكنهم الوصول إليه'], ['التوصيل', 'مناطق الخدمة، الأسعار، ومواعيد التسليم'], ['التكاملات', 'المحاسبة، الدفع، والتوصيل'], ['الأمان', 'المصادقة متعددة العوامل وسجل تغييرات الإدارة']].map(([heading, detail]) => <button className="admin-panel setting-row" key={heading} type="button"><span><strong>{heading}</strong><small>{detail}</small></span><Icon name="chevron" /></button>)}</div>
+  if (view === 'settings') return <div className="settings-page">
+    {settingsResource.error ? <p className="resource-message">{settingsResource.error}</p> : settingsResource.loading ? <p className="resource-message">جارٍ تحميل الإعدادات…</p> : <>
+      <section className="admin-panel settings-section"><div className="data-panel-head"><div><h3>طرق الدفع الإماراتية</h3><p>احفظ مزوداً مقترحاً عند اكتمال اعتماد حساب التاجر.</p></div><span className="connection-status"><i /> غير مربوط</span></div><div className="provider-grid">{settingsResource.data?.providers.payments.map((provider) => <article className="provider-card" key={provider.id}><span className="provider-logo">{provider.name.slice(0, 1)}</span><div><strong>{provider.name}</strong><p>{provider.methods.join(' · ')}</p></div><button type="button" className="admin-button admin-button-outline" onClick={() => void mutate('/api/v1/admin/settings', 'PATCH', { key: 'payments', value: { provider: provider.id, name: provider.name, status: 'pending_credentials' } })}>اختيار المزود</button></article>)}</div></section>
+      <section className="admin-panel settings-section"><div className="data-panel-head"><div><h3>معلومات المتجر والإشعارات</h3><p>سياسات واضحة وبيانات تشغيلية قابلة للمراجعة.</p></div></div><div className="settings-actions">
+        <button type="button" className="setting-action" onClick={() => void mutate('/api/v1/admin/settings', 'PATCH', { key: 'notifications', value: { stockAlert: true, orderAlert: true, channels: ['in_app'], status: 'configured' } })}><span className="task-icon rose"><Icon name="bell" size={18} /></span><span><strong>تنبيهات الطلب والمخزون</strong><small>داخل لوحة الإدارة بعد حفظ الإعداد</small></span><Icon name="chevron" size={16} /></button>
+        <button type="button" className="setting-action" onClick={() => void mutate('/api/v1/admin/settings', 'PATCH', { key: 'privacy', value: { consentRequired: true, retentionPolicy: 'review_required' } })}><span className="task-icon green"><Icon name="check" size={18} /></span><span><strong>سياسة الموافقة والخصوصية</strong><small>مطلوبة قبل معالجة بيانات العملاء</small></span><Icon name="chevron" size={16} /></button>
+        <button type="button" className="setting-action" onClick={() => void mutate('/api/v1/admin/settings', 'PATCH', { key: 'store', value: { name: 'زهور نوفا', currency: 'AED', market: 'Dubai, UAE', status: 'draft' } })}><span className="task-icon amber"><Icon name="products" size={18} /></span><span><strong>بيانات المتجر الأساسية</strong><small>الدرهم الإماراتي والسوق والإعدادات التجارية</small></span><Icon name="chevron" size={16} /></button>
+      </div>{notice && <p className="form-feedback success" role="status">{notice}</p>}{formError && <p className="form-feedback error" role="alert">{formError}</p>}</section>
+    </>}
+  </div>
 
   return <Overview setView={setView} refreshKey={refreshKey} />
 }

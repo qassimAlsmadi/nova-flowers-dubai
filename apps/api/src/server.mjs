@@ -503,7 +503,7 @@ export function createApiServer({
       if (!session) return
 
       if (path === '/api/v1/admin/dashboard' && method === 'GET') {
-        const [sales, orderCounts, products, latestOrders] = await Promise.all([
+        const [sales, orderCounts, products, latestOrders, dailySales, topProducts] = await Promise.all([
           pool.query(`SELECT COALESCE(SUM(total_cents) FILTER (WHERE status <> 'cancelled'), 0)::int AS total_cents,
             COUNT(*)::int AS order_count,
             COUNT(*) FILTER (WHERE status <> 'cancelled')::int AS sale_order_count,
@@ -514,6 +514,18 @@ export function createApiServer({
             COUNT(*) FILTER (WHERE quantity = 0)::int AS out_of_stock_count FROM products WHERE active = TRUE`),
           pool.query(`SELECT o.*, c.name AS customer_name, c.phone AS customer_phone FROM orders o
             JOIN customers c ON c.id = o.customer_id ORDER BY o.created_at DESC LIMIT 5`),
+          pool.query(`SELECT to_char(created_at, 'Dy') AS label,
+            date_trunc('day', created_at) AS day,
+            COALESCE(SUM(total_cents) FILTER (WHERE status <> 'cancelled'), 0)::int AS sales_cents,
+            COUNT(*) FILTER (WHERE status <> 'cancelled')::int AS orders_count
+            FROM orders WHERE created_at >= date_trunc('day', NOW()) - INTERVAL '6 days'
+            GROUP BY 1, 2 ORDER BY 2`),
+          pool.query(`SELECT item->>'name' AS name,
+            SUM((item->>'quantity')::int)::int AS quantity,
+            SUM((item->>'quantity')::int * (item->>'unitPriceCents')::int)::int AS revenue_cents
+            FROM orders o CROSS JOIN LATERAL jsonb_array_elements(o.items) AS item
+            WHERE o.status <> 'cancelled' AND o.created_at >= NOW() - INTERVAL '7 days'
+            GROUP BY item->>'name' ORDER BY revenue_cents DESC LIMIT 5`),
         ])
         sendJson(response, 200, {
           salesTodayCents: sales.rows[0].total_cents,
@@ -524,6 +536,8 @@ export function createApiServer({
           lowStockCount: products.rows[0].low_stock_count,
           outOfStockCount: products.rows[0].out_of_stock_count,
           recentOrders: latestOrders.rows.map(mapOrder),
+          dailySales: dailySales.rows,
+          topProducts: topProducts.rows,
         })
         return
       }
@@ -751,14 +765,93 @@ export function createApiServer({
       }
 
       if (path === '/api/v1/admin/reports' && method === 'GET') {
-        const { rows } = await pool.query(
+        const [summary, daily, statusCounts, topProducts] = await Promise.all([
+          pool.query(
           `SELECT COUNT(*)::int AS orders_count,
            COALESCE(SUM(total_cents) FILTER (WHERE status NOT IN ('cancelled')), 0)::int AS gross_sales_cents,
            COALESCE(SUM(total_cents) FILTER (WHERE payment_status = 'paid'), 0)::int AS paid_sales_cents,
-           COUNT(DISTINCT customer_id)::int AS customer_count
+           COUNT(DISTINCT customer_id)::int AS customer_count,
+           COUNT(*) FILTER (WHERE status = 'cancelled')::int AS cancelled_count,
+           CASE WHEN COUNT(*) FILTER (WHERE status NOT IN ('cancelled')) > 0
+             THEN (SUM(total_cents) FILTER (WHERE status NOT IN ('cancelled')) / COUNT(*) FILTER (WHERE status NOT IN ('cancelled')))::int
+             ELSE 0 END AS average_order_cents
            FROM orders WHERE created_at >= NOW() - INTERVAL '7 days'`,
+          ),
+          pool.query(`SELECT to_char(created_at, 'Dy') AS label,
+            date_trunc('day', created_at) AS day,
+            COALESCE(SUM(total_cents) FILTER (WHERE status <> 'cancelled'), 0)::int AS sales_cents,
+            COUNT(*)::int AS orders_count
+            FROM orders WHERE created_at >= NOW() - INTERVAL '7 days'
+            GROUP BY 1, 2 ORDER BY 2`),
+          pool.query(`SELECT status, COUNT(*)::int AS count FROM orders
+            WHERE created_at >= NOW() - INTERVAL '7 days' GROUP BY status`),
+          pool.query(`SELECT item->>'name' AS name,
+            SUM((item->>'quantity')::int)::int AS quantity,
+            SUM((item->>'quantity')::int * (item->>'unitPriceCents')::int)::int AS revenue_cents
+            FROM orders o CROSS JOIN LATERAL jsonb_array_elements(o.items) AS item
+            WHERE o.status <> 'cancelled' AND o.created_at >= NOW() - INTERVAL '7 days'
+            GROUP BY item->>'name' ORDER BY revenue_cents DESC LIMIT 5`),
+        ])
+        sendJson(response, 200, { period: '7d', ...summary.rows[0], daily: daily.rows, statusCounts: statusCounts.rows, topProducts: topProducts.rows })
+        return
+      }
+
+      if (path === '/api/v1/admin/settings' && method === 'GET') {
+        const { rows } = await pool.query('SELECT key, value FROM app_settings')
+        const values = Object.fromEntries(rows.map((row) => [row.key, row.value]))
+        sendJson(response, 200, {
+          settings: values,
+          providers: {
+            payments: [
+              { id: 'paypal', name: 'PayPal', methods: ['بطاقات دولية', 'PayPal'] },
+              { id: 'paytabs', name: 'PayTabs', methods: ['بطاقات', 'Apple Pay'] },
+              { id: 'telr', name: 'Telr', methods: ['بطاقات', 'Apple Pay', 'Google Pay'] },
+              { id: 'network', name: 'Network International', methods: ['Visa', 'Mastercard', 'Apple Pay'] },
+              { id: 'checkout', name: 'Checkout.com', methods: ['بطاقات', 'Apple Pay', 'Google Pay'] },
+              { id: 'stripe', name: 'Stripe', methods: ['بطاقات', 'Apple Pay', 'Google Pay'] },
+              { id: 'tamara', name: 'Tamara', methods: ['اشترِ الآن وادفع لاحقاً'] },
+              { id: 'tabby', name: 'Tabby', methods: ['تقسيط', 'ادفع لاحقاً'] },
+            ],
+            delivery: [
+              { id: 'aramex', name: 'Aramex', scope: 'دولي ومحلي' },
+              { id: 'quiqup', name: 'Quiqup', scope: 'توصيل سريع في الإمارات' },
+              { id: 'shipa', name: 'Shipa', scope: 'توصيل وإرجاع' },
+              { id: 'jeebly', name: 'Jeebly', scope: 'توصيل محلي في الإمارات' },
+              { id: 'imile', name: 'iMile', scope: 'توصيل التجارة الإلكترونية' },
+              { id: 'emirates_post', name: 'Emirates Post', scope: 'بريد وتوصيل وطني' },
+            ],
+            accounting: [
+              { id: 'zoho', name: 'Zoho Books' },
+              { id: 'xero', name: 'Xero' },
+              { id: 'quickbooks', name: 'QuickBooks' },
+              { id: 'sage', name: 'Sage' },
+            ],
+          },
+        })
+        return
+      }
+
+      if (path === '/api/v1/admin/settings' && method === 'PATCH') {
+        const body = await readJsonBody(request)
+        if (!body.key || typeof body.key !== 'string' || body.key.length > 80) {
+          sendError(response, 422, 'validation_failed', 'مفتاح الإعداد غير صالح.')
+          return
+        }
+        if (!['store', 'payments', 'delivery', 'accounting', 'notifications', 'privacy'].includes(body.key)) {
+          sendError(response, 422, 'validation_failed', 'قسم الإعداد غير مدعوم.')
+          return
+        }
+        if (!body.value || typeof body.value !== 'object' || Array.isArray(body.value)) {
+          sendError(response, 422, 'validation_failed', 'قيمة الإعداد غير صالحة.')
+          return
+        }
+        const { rows } = await pool.query(
+          `INSERT INTO app_settings (key, value, updated_at) VALUES ($1,$2::jsonb,NOW())
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
+           RETURNING key, value`,
+          [body.key, JSON.stringify(body.value)],
         )
-        sendJson(response, 200, { period: '7d', ...rows[0] })
+        sendJson(response, 200, { setting: rows[0] })
         return
       }
 
