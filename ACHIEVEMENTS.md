@@ -19,6 +19,7 @@
 - Dockerfile حاوية API تعمل كمستخدم غير root.
 - اختبارات تكامل PostgreSQL وضوابط أمنية ومخططات CI.
 - إعداد Netlify للواجهة وسياسة CSP قابلة لربط أصل API.
+- برومبت تسليم شامل لـOpen Code في `OPEN_CODE_PROMPT.md`.
 
 ## ما تبقى قبل التشغيل التجاري
 
