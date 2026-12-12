@@ -2,21 +2,21 @@
 
 ## Application boundary
 
-This is a non-production storefront concept. Its Node API exposes only read-only demo health and catalog routes. The contact form is a local interface state; the cart and favorites stay in browser storage. No customer information is sent to a server.
+The static site and API are separate deployments. PostgreSQL stores live products, order requests, customers, inquiries, inventory movements, TOTP replay steps, and admin sessions. Payment, carrier, and accounting providers are not integrated.
 
-## Existing safeguards
+## Implemented safeguards
 
-- `apps/api` binds to `127.0.0.1` unless a host is explicitly configured.
-- The API accepts only `GET` and `HEAD`; other methods return `405`.
-- API responses set `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a restrictive Content Security Policy.
-- `apps/web/public/_headers` defines browser policies for Cloudflare Pages, including a same-origin content policy and disabled camera, microphone, and geolocation permissions.
-- `.gitignore` excludes environment files, Wrangler local state, build output, and test artifacts.
-- CI receives only read access to repository contents.
+- The API validates JSON content type, request body size, field lengths, integer ranges, consent, phone format, UUIDs, order-state transitions, and inventory quantities.
+- Order price totals are recalculated from database product records; the browser cannot set a unit price.
+- Inventory reservation/restoration and customer/order or inquiry creation use PostgreSQL transactions.
+- Admin routes use a scrypt password hash, TOTP with a limited time window and replay protection, hashed opaque session tokens, HttpOnly cookies, CSRF validation for writes, and exact Origin allowlisting.
+- Login attempts are limited per process and IP; this is not a distributed limit and should be supplemented by the hosting provider's WAF/rate limiter.
+- API responses disable caching and set `nosniff`, frame denial, restrictive CSP, and related response headers. Netlify build-time configuration adds only the configured API origin to the browser CSP.
+- The API container runs as the non-root Node user. Database TLS certificate validation is enabled in production.
+- CI exercises API logic against a temporary PostgreSQL 17 database.
 
-## Deployment notes
+## Remaining before production
 
-The static website is intended for Cloudflare Pages. The API is not deployed there and no secrets are needed for the static build. If the API later becomes public, review CORS, authentication, abuse protection, logging, and data retention before exposing it.
+No hosted API/database, MFA enrollment/recovery workflow, multiple staff roles, admin audit trail, data retention/deletion workflow, external abuse protection, backup/restore verification, production monitoring, or independent penetration test exists. The TOTP secret is provisioned out-of-band from the server secret store and authenticator app. Never commit passwords, database URLs, or MFA secrets.
 
-## Known gaps
-
-No dependency scanning, dynamic security testing, authentication, persistence, real order processing, payment integration, or independent penetration test is configured. This document records a baseline; it is not a security certification.
+Public API orders are initial requests, not paid checkouts. Do not promise payment or delivery until provider integrations and signed webhook/idempotency handling are implemented and tested. Confirm privacy notice, consent wording, data owner, retention duration, and operational incident response before accepting real customers.

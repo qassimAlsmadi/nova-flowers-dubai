@@ -4,7 +4,7 @@
 
 The project is an npm-workspaces monorepo with distinct web, API, shared, test, and security areas. The browser application is in `apps/web`; the independent Node service is in `apps/api`; shared catalog data and API contracts are in `packages/shared`.
 
-The API currently serves a health response and the demo catalog. It has no database, customer records, order creation, authentication, payment processing, or accounting integration. This is intentional while business requirements are still being confirmed.
+The API uses PostgreSQL to serve the live catalog, store initial order requests and customer inquiries, and support authenticated admin operations for products, inventory, order workflow, CRM, and operational reports. Payment processing, carrier booking/tracking, accounting integration, notification delivery, and cost-based profit/loss reporting are still unconnected and require provider accounts and approved business rules.
 
 ## Change boundaries
 

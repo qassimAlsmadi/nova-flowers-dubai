@@ -8,6 +8,7 @@
     "start": "node src/server.mjs"
   },
   "dependencies": {
-    "@nova/shared": "*"
+    "@nova/shared": "*",
+    "pg": "^8.23.1"
   }
 }

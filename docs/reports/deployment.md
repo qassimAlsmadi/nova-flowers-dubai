@@ -1,26 +1,39 @@
-# Hosting and Release Report
+# تقرير النشر والتشغيل
 
-## Intended public preview
+## الشكل المعتمد
 
-Use Cloudflare Pages for the static web app while keeping the GitHub source repository private. Connect the repository through the Cloudflare dashboard; do not put account tokens in the source tree.
+- الواجهة الثابتة: Netlify، مرتبطة بمستودع GitHub الخاص بعد تفويض المالك.
+- الباك إند: خدمة حاويات مستقلة من `apps/api/Dockerfile`.
+- قاعدة البيانات: PostgreSQL مُدارة، باتصال TLS في الإنتاج.
+- لم يُحدد مزود استضافة API أو PostgreSQL ولم تُنشأ خدمة منشورة؛ إعداد Netlify لا ينشر الباك إند.
 
-| Setting | Value |
-| --- | --- |
-| Framework preset | Vite |
-| Root directory | `/` |
-| Build command | `npm run check` |
-| Build output directory | `apps/web/dist` |
-| Node.js version | `24` |
-| Production branch | `main` |
+## إعداد بناء الواجهة
 
-After connecting the repository, Cloudflare supplies the public `pages.dev` preview URL and creates a deployment for successful builds. `apps/web/public/_headers` carries the static response header policy into the published output.
+- Build command: `npm run check && npm run configure:web-headers`
+- Publish directory: `apps/web/dist`
+- Node.js: 24
+- متغير البناء العام `VITE_API_BASE_URL`: أصل API فقط، مثل `https://api.example.com`، من دون أسرار أو مسار إضافي. سيضيف سكربت البناء هذا الأصل إلى `connect-src` في سياسة CSP.
+- اضبط `WEB_ORIGIN` على أصل الموقع نفسه في خادم API، مطابقاً تماماً للنطاق المنشور ومن دون `/` أخير.
 
-## Source and CI
+## متغيرات خادم API
 
-GitHub Actions uses `npm ci` and `npm run check`. The workflow runs after commits are pushed; it does not prevent a push. Cloudflare's build command should remain `npm run check`, so failed checks do not replace the last successful deployment.
+إعدادات بيئة التشغيل، في secret manager لدى مزود الاستضافة لا في Git:
 
-## Current status
+- `DATABASE_URL`: سلسلة اتصال PostgreSQL، TLS في الإنتاج.
+- `ADMIN_EMAIL`: بريد مدير واحد حالياً.
+- `ADMIN_PASSWORD`: كلمة مرور فريدة بطول 14 حرفاً على الأقل.
+- `ADMIN_TOTP_SECRET`: سر Base32 خاص، محفوظ في مدير الأسرار ومهيأ في تطبيق المصادقة.
+- `WEB_ORIGIN`: أصل واجهة Netlify المسموح.
+- `NODE_ENV=production`, `HOST=0.0.0.0`, و`PORT` المقدم من المنصة.
 
-The project is prepared for this connection, but a Cloudflare project and public URL do not exist yet. They require authorization in the owner's Cloudflare account. The API is not deployed by Pages.
+يهيئ التطبيق الجداول عند التشغيل الأول. استخدم حساب قاعدة بيانات محدوداً على قاعدة مخصصة، وراجع صلاحيات DDL والنسخ الاحتياطي والاستعادة مع مزود PostgreSQL. لا تشغّل deploy previews على نفس قاعدة الإنتاج.
 
-The private GitHub repository is connected and pushes to `main` succeed. GitHub Actions currently cannot start jobs because GitHub reports a billing or spending-limit issue on the account; the project checks pass locally with `npm run check`. Resolve the account notice under GitHub Billing & plans before expecting CI checks to run.
+## الاختبارات
+
+- `npm run check`: lint وTypeScript والاختبارات والبناء.
+- `DATABASE_URL` يجعل اختبارات API/PostgreSQL التكاملية تعمل؛ دونها يعلن المشغل عن مجموعة التكامل على أنها متخطاة.
+- GitHub Actions يشغّل PostgreSQL مؤقتاً في CI ثم يختبر مسارات المصادقة، consent، الأسعار الخادمية، الطلبات، المخزون، انتقال الحالات والتقارير.
+
+## حالة التشغيل
+
+الكود وملف Docker واختبارات PostgreSQL جاهزة للنشر التجريبي، لكن يلزم اختيار حساب استضافة API وقاعدة البيانات وتكوين أسرارها وربط `VITE_API_BASE_URL` في Netlify قبل أن تعمل لوحة `/admin` على الإنترنت. لم يُنشر API أو قاعدة البيانات، ولا توجد بعد نسخة عامة متصلة بالباك إند. قبل التعامل مع مستخدمين فعليين، نفّذ نسخاً احتياطية مجربة ومراقبة وفحص إعدادات HTTPS/كوكيز MFA ومراجعة الخصوصية والاحتفاظ.

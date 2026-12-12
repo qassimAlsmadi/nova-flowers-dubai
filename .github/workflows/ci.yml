@@ -10,6 +10,26 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: nova_test
+          POSTGRES_USER: nova_test
+          POSTGRES_PASSWORD: nova_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nova_test -d nova_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgres://nova_test:nova_test@localhost:5432/nova_test
+      ADMIN_EMAIL: admin@example.test
+      ADMIN_PASSWORD: test-password-only-for-ci
+      ADMIN_TOTP_SECRET: JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP
+      WEB_ORIGIN: http://127.0.0.1:4173
     steps:
       - name: Check out source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2

@@ -1,65 +1,274 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
-import {
-  API_HEALTH_RESPONSE,
-  API_ROUTES,
-  DEMO_PRODUCTS,
-} from '@nova/shared'
-import { createApiServer } from '../apps/api/src/server.mjs'
+import { createHmac, randomUUID } from 'node:crypto'
+import { Pool } from 'pg'
+import { API_HEALTH_RESPONSE, API_ROUTES } from '@nova/shared'
+import { createApiServer, initializeApiDatabase } from '../apps/api/src/server.mjs'
 
+const databaseUrl = process.env.DATABASE_URL
+const adminEmail = process.env.ADMIN_EMAIL ?? 'admin@example.test'
+const adminPassword = process.env.ADMIN_PASSWORD ?? 'ci-test-password-with-sufficient-length'
+const adminTotpSecret = process.env.ADMIN_TOTP_SECRET ?? 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'
+const webOrigin = process.env.WEB_ORIGIN ?? 'http://127.0.0.1:4173'
+const productId = randomUUID()
+let pool
 let server
 let baseUrl
+let testTime = Date.now()
 
-before(async () => {
-  server = createApiServer()
-  await new Promise((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', resolve)
-  })
-  const address = server.address()
-  assert.ok(address && typeof address === 'object')
-  baseUrl = `http://127.0.0.1:${address.port}`
-})
+if (!databaseUrl) {
+  test('PostgreSQL API integration suite requires DATABASE_URL', { skip: true }, () => {})
+} else {
+  pool = new Pool({ connectionString: databaseUrl })
 
-after(async () => {
-  if (server?.listening) {
+  before(async () => {
+    await initializeApiDatabase(pool)
+    await pool.query('TRUNCATE inventory_movements, orders, inquiries, customers, products, admin_sessions, admin_totp_uses CASCADE')
+    await pool.query(
+      `INSERT INTO products (id, sku, name, category, price_cents, quantity, low_stock_threshold)
+       VALUES ($1, 'TEST-ROSE-01', 'باقة اختبار', 'باقات', 12500, 5, 2)`,
+      [productId],
+    )
+    server = createApiServer({ pool, adminEmail, adminPassword, adminTotpSecret, webOrigin, secureCookies: false, clock: () => testTime })
     await new Promise((resolve, reject) => {
-      server.close((error) => error ? reject(error) : resolve())
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', resolve)
+    })
+    const address = server.address()
+    assert.ok(address && typeof address === 'object')
+    baseUrl = `http://127.0.0.1:${address.port}`
+  })
+
+  after(async () => {
+    if (server?.listening) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+    if (pool) await pool.end()
+  })
+
+  async function login() {
+    const secret = Buffer.from('Hello!\xde\xad\xbe\xefHello!\xde\xad\xbe\xef', 'binary')
+    testTime = (Math.floor(testTime / 30000) + 2) * 30000
+    const step = Math.floor(testTime / 30000)
+    const counter = Buffer.alloc(8)
+    counter.writeBigUInt64BE(BigInt(step))
+    const digest = createHmac('sha1', secret).update(counter).digest()
+    const offset = digest[digest.length - 1] & 15
+    const code = String((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, '0')
+    const response = await fetch(`${baseUrl}/api/v1/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: webOrigin },
+      body: JSON.stringify({ email: adminEmail, password: adminPassword, totpCode: code }),
+    })
+    assert.equal(response.status, 200)
+    const data = await response.json()
+    const cookie = response.headers.get('set-cookie')?.split(';')[0]
+    assert.ok(cookie)
+    return { cookie, csrfToken: data.csrfToken }
+  }
+
+  async function adminRequest(path, { method = 'GET', body, session, csrfToken } = {}) {
+    const auth = session ?? await login()
+    const headers = { Cookie: auth.cookie, Origin: webOrigin }
+    if (body !== undefined) headers['Content-Type'] = 'application/json'
+    if (csrfToken ?? auth.csrfToken) headers['X-CSRF-Token'] = csrfToken ?? auth.csrfToken
+    return fetch(`${baseUrl}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
     })
   }
-})
 
-test('health endpoint returns the shared API status and security headers', async () => {
-  const response = await fetch(`${baseUrl}${API_ROUTES.health}`)
+  test('health and public catalog use persistent PostgreSQL data with security headers', async () => {
+    const health = await fetch(`${baseUrl}${API_ROUTES.health}`)
+    assert.equal(health.status, 200)
+    assert.deepEqual(await health.json(), { ...API_HEALTH_RESPONSE, database: 'connected' })
+    assert.equal(health.headers.get('cache-control'), 'no-store')
+    assert.equal(health.headers.get('x-content-type-options'), 'nosniff')
+    assert.equal(health.headers.get('x-frame-options'), 'DENY')
 
-  assert.equal(response.status, 200)
-  assert.deepEqual(await response.json(), API_HEALTH_RESPONSE)
-  assert.equal(response.headers.get('cache-control'), 'no-store')
-  assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
-  assert.equal(response.headers.get('x-frame-options'), 'DENY')
-})
-
-test('catalog endpoint serves the shared demo products only', async () => {
-  const response = await fetch(`${baseUrl}${API_ROUTES.catalog}`)
-
-  assert.equal(response.status, 200)
-  assert.deepEqual(await response.json(), { mode: 'demo', products: DEMO_PRODUCTS })
-})
-
-test('write methods are rejected and do not create an order endpoint', async () => {
-  const response = await fetch(`${baseUrl}/api/v1/orders`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ customer: 'sample' }),
+    const catalog = await fetch(`${baseUrl}${API_ROUTES.catalog}`)
+    const result = await catalog.json()
+    assert.equal(result.mode, 'live')
+    assert.deepEqual(result.products.map(({ id }) => id), [productId])
+    assert.equal(result.products[0].quantity, 5)
   })
 
-  assert.equal(response.status, 405)
-  assert.equal(response.headers.get('allow'), 'GET, HEAD')
-})
+  test('admin routes require authentication and browser-origin allowlisting', async () => {
+    const unauthorized = await fetch(`${baseUrl}/api/v1/admin/orders`)
+    assert.equal(unauthorized.status, 401)
+    assert.equal((await unauthorized.json()).error.code, 'unauthorized')
 
-test('unknown paths return a generic not-found response', async () => {
-  const response = await fetch(`${baseUrl}/api/v1/private-data`)
+    const forbiddenOrigin = await fetch(`${baseUrl}/api/v1/admin/session`, { headers: { Origin: 'https://untrusted.example' } })
+    assert.equal(forbiddenOrigin.status, 403)
+    assert.equal((await forbiddenOrigin.json()).error.code, 'origin_forbidden')
+  })
 
-  assert.equal(response.status, 404)
-  assert.deepEqual(await response.json(), { error: 'Not found' })
-})
+  test('login rejects invalid credentials, sets an HttpOnly session, and CSRF protects writes', async () => {
+    const invalid = await fetch(`${baseUrl}/api/v1/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: webOrigin },
+      body: JSON.stringify({ email: adminEmail, password: 'wrong-password', totpCode: '000000' }),
+    })
+    assert.equal(invalid.status, 401)
+    assert.equal((await invalid.json()).error.code, 'invalid_credentials')
+
+    const session = await login()
+    const replayed = await fetch(`${baseUrl}/api/v1/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: webOrigin },
+      body: JSON.stringify({ email: adminEmail, password: adminPassword, totpCode: (() => {
+        const counter = Buffer.alloc(8)
+        counter.writeBigUInt64BE(BigInt(Math.floor(testTime / 30000)))
+        const digest = createHmac('sha1', Buffer.from('Hello!\xde\xad\xbe\xefHello!\xde\xad\xbe\xef', 'binary')).update(counter).digest()
+        const offset = digest[digest.length - 1] & 15
+        return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, '0')
+      })() }),
+    })
+    assert.equal(replayed.status, 401)
+    assert.equal((await replayed.json()).error.code, 'totp_replayed')
+    const restored = await fetch(`${baseUrl}/api/v1/admin/session`, { headers: { Cookie: session.cookie, Origin: webOrigin } })
+    assert.equal(restored.status, 200)
+    session.csrfToken = (await restored.json()).csrfToken
+
+    const csrfDenied = await adminRequest('/api/v1/admin/products', {
+      method: 'POST',
+      session,
+      csrfToken: 'invalid-csrf-token',
+      body: { sku: 'DENIED', name: 'رفض', category: 'باقات', priceCents: 100, quantity: 1, lowStockThreshold: 0 },
+    })
+    assert.equal(csrfDenied.status, 403)
+
+    const logout = await adminRequest('/api/v1/admin/logout', { method: 'POST', session })
+    assert.equal(logout.status, 200)
+    const afterLogout = await fetch(`${baseUrl}/api/v1/admin/orders`, { headers: { Cookie: session.cookie } })
+    assert.equal(afterLogout.status, 401)
+  })
+
+  test('public inquiry requires consent and stores customer contact details', async () => {
+    const invalid = await fetch(`${baseUrl}/api/v1/inquiries`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ customerName: 'ليلى', phone: '+971501234567', topic: 'حديقة', message: 'طلب معاينة' }),
+    })
+    assert.equal(invalid.status, 422)
+
+    const response = await fetch(`${baseUrl}/api/v1/inquiries`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ customerName: 'ليلى', phone: '+971501234567', topic: 'حديقة', message: 'طلب معاينة', privacyConsent: true }),
+    })
+    assert.equal(response.status, 201)
+    assert.equal((await response.json()).inquiry.status, 'new')
+
+    const result = await adminRequest('/api/v1/admin/inquiries')
+    assert.equal(result.status, 200)
+    const inquiries = await result.json()
+    assert.equal(inquiries.inquiries[0].customer_phone, '+971501234567')
+    assert.equal(inquiries.inquiries[0].topic, 'حديقة')
+  })
+
+  test('order requests recalculate prices server-side and require privacy consent', async () => {
+    const denied = await fetch(`${baseUrl}/api/v1/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ customerName: 'مها', phone: '+971501234567', items: [{ productId, quantity: 1 }] }),
+    })
+    assert.equal(denied.status, 422)
+
+    const response = await fetch(`${baseUrl}/api/v1/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: 'مها',
+        phone: '+971501234567',
+        privacyConsent: true,
+        items: [{ productId, quantity: 2, unitPriceCents: 1 }],
+      }),
+    })
+    assert.equal(response.status, 201)
+    const { order } = await response.json()
+    assert.equal(order.total_cents, 25000)
+    assert.equal(order.payment_status, 'not_configured')
+    assert.equal(order.items[0].unitPriceCents, 12500)
+    assert.equal((await pool.query('SELECT quantity FROM products WHERE id = $1', [productId])).rows[0].quantity, 5)
+  })
+
+  test('product validation, inventory ledger, and insufficient-stock rollback are enforced', async () => {
+    const session = await login()
+    const invalid = await adminRequest('/api/v1/admin/products', {
+      method: 'POST',
+      session,
+      body: { sku: 'BROKEN', name: 'Broken', category: 'Test', priceCents: -1, quantity: 1, lowStockThreshold: 0 },
+    })
+    assert.equal(invalid.status, 422)
+
+    const created = await adminRequest('/api/v1/admin/products', {
+      method: 'POST',
+      session,
+      body: { sku: 'TEST-NEW-02', name: 'منتج جديد', category: 'باقات', priceCents: 7500, quantity: 1, lowStockThreshold: 1 },
+    })
+    assert.equal(created.status, 201)
+    const product = (await created.json()).product
+    const adjusted = await adminRequest(`/api/v1/admin/inventory/${product.id}/adjust`, {
+      method: 'POST',
+      session,
+      body: { delta: -1, reason: 'فحص حجز' },
+    })
+    assert.equal(adjusted.status, 200)
+    assert.equal((await adjusted.json()).product.quantity, 0)
+
+    const rejectedAdjustment = await adminRequest(`/api/v1/admin/inventory/${product.id}/adjust`, {
+      method: 'POST',
+      session,
+      body: { delta: -1, reason: 'يجب أن يفشل' },
+    })
+    assert.equal(rejectedAdjustment.status, 409)
+    assert.equal((await pool.query('SELECT quantity FROM products WHERE id = $1', [product.id])).rows[0].quantity, 0)
+    assert.equal((await pool.query('SELECT COUNT(*)::int AS count FROM inventory_movements WHERE product_id = $1', [product.id])).rows[0].count, 1)
+  })
+
+  test('order transitions reserve and restore inventory exactly once', async () => {
+    const session = await login()
+    const create = await fetch(`${baseUrl}/api/v1/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ customerName: 'جود', phone: '+971509876543', privacyConsent: true, items: [{ productId, quantity: 2 }] }),
+    })
+    assert.equal(create.status, 201)
+    const { order: createdOrder } = await create.json()
+
+    const start = await adminRequest(`/api/v1/admin/orders/${createdOrder.id}`, { method: 'PATCH', session, body: { status: 'preparing' } })
+    assert.equal(start.status, 200)
+    assert.equal((await pool.query('SELECT quantity FROM products WHERE id = $1', [productId])).rows[0].quantity, 3)
+
+    const invalidTransition = await adminRequest(`/api/v1/admin/orders/${createdOrder.id}`, { method: 'PATCH', session, body: { status: 'delivered' } })
+    assert.equal(invalidTransition.status, 409)
+
+    const cancel = await adminRequest(`/api/v1/admin/orders/${createdOrder.id}`, { method: 'PATCH', session, body: { status: 'cancelled' } })
+    assert.equal(cancel.status, 200)
+    assert.equal((await pool.query('SELECT quantity FROM products WHERE id = $1', [productId])).rows[0].quantity, 5)
+    assert.equal((await pool.query('SELECT COUNT(*)::int AS count FROM inventory_movements WHERE reason LIKE $1', [`%${createdOrder.order_number}%`])).rows[0].count, 2)
+
+    const read = await adminRequest('/api/v1/admin/orders?q=NV-', { session })
+    assert.equal((await read.json()).orders.length >= 1, true)
+  })
+
+  test('dashboard and financial reports derive metrics from persisted records', async () => {
+    const session = await login()
+    const dashboard = await adminRequest('/api/v1/admin/dashboard', { session })
+    assert.equal(dashboard.status, 200)
+    const data = await dashboard.json()
+    assert.equal(data.salesTodayCents, 25000)
+    assert.equal(data.ordersToday, 2)
+    assert.equal(data.saleOrdersToday, 1)
+    assert.equal(data.newOrdersToday, 1)
+    assert.equal(data.recentOrders.length > 0, true)
+    assert.equal(typeof data.lowStockCount, 'number')
+
+    const reports = await adminRequest('/api/v1/admin/reports', { session })
+    assert.equal(reports.status, 200)
+    const report = await reports.json()
+    assert.equal(report.period, '7d')
+    assert.equal(typeof report.gross_sales_cents, 'number')
+    assert.equal(typeof report.customer_count, 'number')
+  })
+}

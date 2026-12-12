@@ -9,12 +9,12 @@ Run `npm run check` before proposing or publishing a change. It runs:
 3. Node's built-in test runner for API behavior and shared catalog rules.
 4. A production Vite build.
 
-API tests cover health status, catalog consistency, unsupported write methods, generic 404 responses, and response security headers. They bind only to an ephemeral `127.0.0.1` port and do not call external services.
+PostgreSQL API tests cover health and catalog reads, origin allowlisting, password+TOTP login and replay rejection, session/CSRF/logout behavior, inquiry consent and storage, server-calculated order totals, product validation, inventory ledger rollback, order-state transitions with stock reserve/restore, and dashboard/report queries. They bind the API to an ephemeral `127.0.0.1` port and use a PostgreSQL test database; no external provider is called. Without `DATABASE_URL`, the integration suite is visibly skipped rather than reported as passing.
 
 ## Browser checks
 
-For layout or interaction changes, verify the page at 320px, 390px, tablet, and desktop widths. Check that the product filters, search, favorites, quick view, cart, occasion links, and local-only inquiry form retain their behavior.
+For layout or interaction changes, verify the page at 320px, 390px, tablet, and desktop widths. Check product filters, search, favorites, quick view, cart, admin login, inventory adjustments, order status transitions, and inquiry submission.
 
 ## CI behavior
 
-GitHub Actions runs `npm run check` on pushes and pull requests. A failing check reports a failed workflow but does not prevent a push. Cloudflare Pages should use `npm run check` as its build command so a failing revision is not published.
+GitHub Actions starts a temporary PostgreSQL 17 service and runs `npm run check` on pushes and pull requests. Netlify builds only the static website; it does not host this API or database. No external payment, shipping, or accounting integration tests run until those providers are configured.

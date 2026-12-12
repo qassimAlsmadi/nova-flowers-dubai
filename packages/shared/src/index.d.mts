@@ -1,7 +1,7 @@
 export type ProductCategory = 'باقات' | 'نباتات داخلية' | 'ورد موسمي'
 
 export interface Product {
-  id: number
+  id: number | string
   name: string
   category: ProductCategory
   price: number
@@ -19,6 +19,21 @@ export interface ApiHealthResponse {
 export interface DemoCatalogResponse {
   mode: 'demo'
   products: readonly Product[]
+}
+
+export interface LiveCatalogProduct {
+  id: string
+  sku: string
+  name: string
+  category: ProductCategory
+  priceCents: number
+  image: string
+  quantity: number
+}
+
+export interface LiveCatalogResponse {
+  mode: 'live'
+  products: readonly LiveCatalogProduct[]
 }
 
 export const API_ROUTES: Readonly<{

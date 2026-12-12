@@ -1,5 +1,5 @@
 [build]
-  command = "npm run check"
+  command = "npm run check && npm run configure:web-headers"
   publish = "apps/web/dist"
 
 [build.environment]

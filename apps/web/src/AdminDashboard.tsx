@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import './AdminDashboard.css'
 
@@ -17,26 +17,91 @@ const navigation: { key: ViewKey; label: string; icon: IconName }[] = [
   { key: 'settings', label: 'الإعدادات', icon: 'settings' },
 ]
 
-const orders = [
-  { id: '#NV-2084', customer: 'ليان أحمد', item: 'باقة ورد وردية', date: 'اليوم، 10:42 ص', total: 385, status: 'قيد التجهيز' },
-  { id: '#NV-2083', customer: 'عمر خالد', item: 'باقة الربيع', date: 'اليوم، 10:15 ص', total: 260, status: 'قيد التوصيل' },
-  { id: '#NV-2082', customer: 'مريم سعيد', item: 'تنسيق هدية', date: 'اليوم، 09:38 ص', total: 520, status: 'مدفوع' },
-  { id: '#NV-2081', customer: 'نور يوسف', item: 'أوركيد أبيض', date: 'أمس، 06:20 م', total: 310, status: 'تم التسليم' },
-  { id: '#NV-2080', customer: 'سارة علي', item: 'باقة مختارة', date: 'أمس، 04:55 م', total: 440, status: 'تم التسليم' },
-]
+interface AdminProduct {
+  id: string
+  sku: string
+  name: string
+  category: string
+  priceCents: number
+  image: string
+  active: boolean
+  quantity: number
+  lowStockThreshold: number
+}
 
-const stock = [
-  { name: 'ورد جوري أحمر', sku: 'FL-RS-014', quantity: 4, limit: 8, state: 'مخزون منخفض' },
-  { name: 'توليب أبيض', sku: 'FL-TL-008', quantity: 2, limit: 6, state: 'مخزون منخفض' },
-  { name: 'مزهرية زجاجية صغيرة', sku: 'AC-VS-003', quantity: 0, limit: 5, state: 'نفد المخزون' },
-]
+interface AdminOrder {
+  id: string
+  orderNumber: string
+  customer: string
+  phone: string
+  items: { productId: string; sku: string; name: string; quantity: number; unitPriceCents: number }[]
+  totalCents: number
+  status: string
+  paymentStatus: string
+  deliveryStatus: string
+  createdAt: string
+}
+
+interface AdminInquiry {
+  id: string
+  topic: string
+  message: string
+  status: 'new' | 'in_progress' | 'resolved' | 'closed'
+  created_at: string
+  customer_name: string
+  customer_phone: string
+}
+
+interface DashboardData {
+  salesTodayCents: number
+  ordersToday: number
+  saleOrdersToday: number
+  newOrdersToday: number
+  ordersLast7Days: { status: string; count: number }[]
+  lowStockCount: number
+  outOfStockCount: number
+  recentOrders: AdminOrder[]
+}
+
+const apiBase = import.meta.env.VITE_API_BASE_URL ?? ''
+
+async function apiRequest<T>(path: string, init: RequestInit = {}, csrfToken?: string): Promise<T> {
+  const headers = new Headers(init.headers)
+  if (init.body) headers.set('Content-Type', 'application/json')
+  if (csrfToken) headers.set('X-CSRF-Token', csrfToken)
+  const response = await fetch(`${apiBase}${path}`, { ...init, headers, credentials: 'include' })
+  const contentType = response.headers.get('content-type') ?? ''
+  if (!contentType.includes('application/json')) {
+    throw new Error('استجابة خادم API غير صالحة. تحقق من عنوان الخدمة وإعداد النشر.')
+  }
+  const payload = await response.json() as T & { error?: { message?: string } }
+  if (!response.ok) throw new Error(payload.error?.message ?? 'تعذر إكمال الطلب.')
+  return payload
+}
+
+function useAdminResource<T>(path: string, refreshKey = 0, enabled = true) {
+  const [result, setResult] = useState<{ key: string; data?: T; error?: string } | null>(null)
+  const key = `${path}:${refreshKey}`
+  useEffect(() => {
+    let active = true
+    if (!enabled) return () => { active = false }
+    apiRequest<T>(path).then((value) => {
+      if (active) setResult({ key, data: value })
+    }).catch((requestError: unknown) => {
+      if (active) setResult({ key, error: requestError instanceof Error ? requestError.message : 'تعذر تحميل البيانات.' })
+    })
+    return () => { active = false }
+  }, [path, key, enabled])
+  const current = result?.key === key ? result : null
+  return { data: current?.data ?? null, loading: enabled && !current, error: current?.error ?? '' }
+}
 
 const sectionTitles: Record<ViewKey, { title: string; description: string }> = {
   overview: { title: 'نظرة عامة', description: 'ملخص سريع لأداء المتجر وحركة اليوم.' },
   orders: { title: 'الطلبات', description: 'متابعة الطلبات وحالات تجهيزها وتوصيلها.' },
-  products: { title: 'المنتجات', description: 'كتالوج العرض التجريبي وأسعاره.' },
-  inventory: { title: 'المخزون', description: 'مستويات المخزون والتنبيهات التجريبية.' },
-  customers: { title: 'العملاء', description: 'ملخص تجريبي لقاعدة العملاء وسجل الشراء.' },
+  products: { title: 'المنتجات', description: 'إدارة كتالوج منتجات المتجر وأسعاره.' },
+  inventory: { title: 'المخزون', description: 'مستويات المخزون وحركات التسوية المسجلة.' },
+  customers: { title: 'العملاء', description: 'سجل العملاء وطلبات الاستفسار.' },
   delivery: { title: 'التوصيل', description: 'خدمات التوصيل ومتابعة الشحنات.' },
   accounting: { title: 'المحاسبة', description: 'حالة الربط المحاسبي وخطوات التكامل المقترحة.' },
   reports: { title: 'التقارير', description: 'مؤشرات مالية وتشغيلية تجريبية.' },
@@ -76,12 +141,32 @@ function formatAED(value: number) {
   return new Intl.NumberFormat('ar-AE', { style: 'currency', currency: 'AED', maximumFractionDigits: 0 }).format(value)
 }
 
-function Overview({ setView }: { setView: (view: ViewKey) => void }) {
+function formatCents(value: number) {
+  return formatAED(value / 100)
+}
+
+const orderStatusLabels: Record<string, string> = {
+  new: 'جديد',
+  preparing: 'قيد التجهيز',
+  ready: 'جاهز',
+  out_for_delivery: 'قيد التوصيل',
+  delivered: 'تم التسليم',
+  cancelled: 'ملغي',
+}
+
+function Overview({ setView, refreshKey }: { setView: (view: ViewKey) => void; refreshKey: number }) {
+  const dashboard = useAdminResource<DashboardData>('/api/v1/admin/dashboard', refreshKey)
+  const inventory = useAdminResource<{ inventory: AdminProduct[] }>('/api/v1/admin/inventory', refreshKey)
+  const orders = dashboard.data?.recentOrders ?? []
+  const stock = inventory.data?.inventory ?? []
+  const newOrders = dashboard.data?.newOrdersToday ?? 0
+  const sales = dashboard.data?.salesTodayCents ?? 0
+  const orderCount = dashboard.data?.ordersToday ?? 0
   const metrics = [
-    { label: 'مبيعات اليوم', value: formatAED(8420), change: '+12.8%', icon: 'bag' as const, tone: 'rose' },
-    { label: 'الطلبات الجديدة', value: '24', change: '+8.2%', icon: 'orders' as const, tone: 'green' },
-    { label: 'متوسط قيمة الطلب', value: formatAED(351), change: '+4.6%', icon: 'trend' as const, tone: 'sand' },
-    { label: 'منتجات منخفضة', value: '03', change: 'تحتاج متابعة', icon: 'warning' as const, tone: 'amber' },
+    { label: 'مبيعات اليوم', value: formatCents(sales), change: 'طلبات غير ملغاة', icon: 'bag' as const, tone: 'rose' },
+    { label: 'طلبات اليوم', value: String(orderCount), change: `${newOrders} جديدة`, icon: 'orders' as const, tone: 'green' },
+    { label: 'متوسط قيمة الطلب', value: formatCents(dashboard.data?.saleOrdersToday ? Math.round(sales / dashboard.data.saleOrdersToday) : 0), change: 'هذا اليوم، دون الملغي', icon: 'trend' as const, tone: 'sand' },
+    { label: 'منتجات منخفضة', value: String(dashboard.data?.lowStockCount ?? 0), change: `${dashboard.data?.outOfStockCount ?? 0} نفدت`, icon: 'warning' as const, tone: 'amber' },
   ]
 
   return (
@@ -100,32 +185,23 @@ function Overview({ setView }: { setView: (view: ViewKey) => void }) {
       </div>
       <div className="admin-overview-grid">
         <section className="admin-panel sales-panel">
-          <div className="panel-heading"><div><h3>نظرة على المبيعات</h3><p>مقارنة المبيعات خلال الأسبوع</p></div><strong>{formatAED(28450)}</strong></div>
-          <div className="sales-chart" role="img" aria-label="مخطط مبيعات تجريبي لأيام الأسبوع">
-            <div className="chart-y-labels"><span>٤٬٠٠٠</span><span>٣٬٠٠٠</span><span>٢٬٠٠٠</span><span>١٬٠٠٠</span><span>٠</span></div>
-            <svg viewBox="0 0 700 230" preserveAspectRatio="none" aria-hidden="true">
-              <defs><linearGradient id="salesFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#b86176" stopOpacity=".22" /><stop offset="100%" stopColor="#b86176" stopOpacity="0" /></linearGradient></defs>
-              <path className="chart-gridline" d="M0 25H700M0 70H700M0 115H700M0 160H700M0 205H700" />
-              <path className="chart-area" d="M0 168 C48 158 54 145 100 149 S160 132 200 138 S260 90 300 104 S355 121 400 98 S460 113 500 76 S560 94 600 58 S660 73 700 35 V205 H0Z" />
-              <path className="chart-line" d="M0 168 C48 158 54 145 100 149 S160 132 200 138 S260 90 300 104 S355 121 400 98 S460 113 500 76 S560 94 600 58 S660 73 700 35" />
-              <circle className="chart-dot" cx="700" cy="35" r="5" />
-            </svg>
-            <div className="chart-x-labels"><span>السبت</span><span>الأحد</span><span>الاثنين</span><span>الثلاثاء</span><span>الأربعاء</span><span>الخميس</span><span>الجمعة</span></div>
-          </div>
+          <div className="panel-heading"><div><h3>مبيعات اليوم</h3><p>مجموع الطلبات غير الملغاة</p></div><strong>{formatCents(sales)}</strong></div>
+          <div className="live-summary"><span><Icon name="orders" size={18} /> {orderCount} طلبات اليوم</span><span><Icon name="warning" size={18} /> {dashboard.data?.lowStockCount ?? 0} منتجات عند حد التنبيه أو أقل</span></div>
+          {(dashboard.loading || dashboard.error) && <p className="resource-message">{dashboard.loading ? 'جارٍ تحميل المؤشرات…' : dashboard.error}</p>}
         </section>
         <section className="admin-panel tasks-panel">
           <div className="panel-heading"><div><h3>تحتاج انتباهك</h3><p>متابعة سريعة للمتجر</p></div><span className="task-count">3</span></div>
-          <button type="button" className="task-row" onClick={() => setView('orders')}><span className="task-icon rose"><Icon name="orders" size={18} /></span><span><strong>4 طلبات جديدة</strong><small>بانتظار بدء التجهيز</small></span><Icon name="chevron" size={17} /></button>
-          <button type="button" className="task-row" onClick={() => setView('inventory')}><span className="task-icon amber"><Icon name="warning" size={18} /></span><span><strong>3 منتجات منخفضة</strong><small>أحدها نفد من المخزون</small></span><Icon name="chevron" size={17} /></button>
+          <button type="button" className="task-row" onClick={() => setView('orders')}><span className="task-icon rose"><Icon name="orders" size={18} /></span><span><strong>{newOrders} طلبات جديدة</strong><small>بانتظار بدء التجهيز</small></span><Icon name="chevron" size={17} /></button>
+          <button type="button" className="task-row" onClick={() => setView('inventory')}><span className="task-icon amber"><Icon name="warning" size={18} /></span><span><strong>{dashboard.data?.lowStockCount ?? 0} منتجات منخفضة</strong><small>{dashboard.data?.outOfStockCount ?? 0} نفدت من المخزون</small></span><Icon name="chevron" size={17} /></button>
           <button type="button" className="task-row" onClick={() => setView('accounting')}><span className="task-icon green"><Icon name="accounting" size={18} /></span><span><strong>المحاسبة غير مرتبطة</strong><small>جهّز الربط عند اختيار النظام</small></span><Icon name="chevron" size={17} /></button>
         </section>
         <section className="admin-panel recent-orders">
           <div className="panel-heading"><div><h3>أحدث الطلبات</h3><p>آخر الطلبات الواردة للمتجر</p></div><button className="admin-text-button" type="button" onClick={() => setView('orders')}>عرض الكل <Icon name="chevron" size={15} /></button></div>
-          <OrderTable limit={4} />
+          {dashboard.error ? <p className="resource-message">{dashboard.error}</p> : <OrderTable orders={orders} limit={4} />}
         </section>
         <section className="admin-panel inventory-panel">
           <div className="panel-heading"><div><h3>تنبيهات المخزون</h3><p>تابع المنتجات قبل نفادها</p></div><button className="admin-text-button" type="button" onClick={() => setView('inventory')}>إدارة المخزون <Icon name="chevron" size={15} /></button></div>
-          <StockList />
+          {inventory.error ? <p className="resource-message">{inventory.error}</p> : <StockList products={stock.filter((item) => item.quantity <= item.lowStockThreshold).slice(0, 5)} />}
         </section>
       </div>
       <div className="accounting-promo">
@@ -137,29 +213,59 @@ function Overview({ setView }: { setView: (view: ViewKey) => void }) {
   )
 }
 
-function OrderTable({ limit }: { limit?: number }) {
-  return <div className="table-scroll"><table className="admin-table"><thead><tr><th>رقم الطلب</th><th>العميل</th><th>المنتج</th><th>التاريخ</th><th>الإجمالي</th><th>الحالة</th></tr></thead><tbody>
-    {orders.slice(0, limit).map((order) => <tr key={order.id}><td className="order-number">{order.id}</td><td>{order.customer}</td><td>{order.item}</td><td className="table-muted">{order.date}</td><td>{formatAED(order.total)}</td><td><span className={`order-status ${order.status === 'قيد التجهيز' ? 'preparing' : order.status === 'قيد التوصيل' ? 'shipping' : order.status === 'مدفوع' ? 'paid' : 'delivered'}`}>{order.status}</span></td></tr>)}
-  </tbody></table></div>
+function OrderTable({ orders, limit }: { orders: AdminOrder[]; limit?: number }) {
+  return <div className="table-scroll"><table className="admin-table"><thead><tr><th>رقم الطلب</th><th>العميل</th><th>المنتجات</th><th>التاريخ</th><th>الإجمالي</th><th>الحالة</th></tr></thead><tbody>
+    {orders.slice(0, limit).map((order) => <tr key={order.id}><td className="order-number">{order.orderNumber}</td><td>{order.customer}</td><td>{order.items.map((item) => item.name).join('، ')}</td><td className="table-muted">{new Intl.DateTimeFormat('ar-AE', { dateStyle: 'short' }).format(new Date(order.createdAt))}</td><td>{formatCents(order.totalCents)}</td><td><span className={`order-status ${order.status === 'new' ? 'preparing' : order.status === 'out_for_delivery' ? 'shipping' : order.status === 'delivered' ? 'delivered' : 'paid'}`}>{orderStatusLabels[order.status] ?? order.status}</span></td></tr>)}
+  </tbody></table>{orders.length === 0 && <p className="empty-table">لا توجد طلبات بعد.</p>}</div>
 }
 
-function StockList() {
-  return <div className="stock-list">{stock.map((item) => <div className="stock-row" key={item.sku}><span className={`stock-dot ${item.quantity === 0 ? 'out' : ''}`} /><div className="stock-name"><strong>{item.name}</strong><small>{item.sku}</small></div><div className="stock-level"><strong>{item.quantity} <small>متبقي</small></strong><span><i style={{ width: `${Math.min(100, (item.quantity / item.limit) * 100)}%` }} /></span></div><span className={`stock-state ${item.quantity === 0 ? 'out' : ''}`}>{item.state}</span></div>)}</div>
+function StockList({ products }: { products: AdminProduct[] }) {
+  return <div className="stock-list">{products.map((item) => <div className="stock-row" key={item.sku}><span className={`stock-dot ${item.quantity === 0 ? 'out' : ''}`} /><div className="stock-name"><strong>{item.name}</strong><small>{item.sku}</small></div><div className="stock-level"><strong>{item.quantity} <small>متبقي</small></strong><span><i style={{ width: `${Math.min(100, (item.quantity / Math.max(1, item.lowStockThreshold)) * 100)}%` }} /></span></div><span className={`stock-state ${item.quantity === 0 ? 'out' : ''}`}>{item.quantity === 0 ? 'نفد المخزون' : 'مخزون منخفض'}</span></div>)}</div>
 }
 
-function DataPage({ view, setView }: { view: ViewKey; setView: (view: ViewKey) => void }) {
-  const [query, setQuery] = useState('')
+function DataPage({ view, setView, csrfToken, refreshKey, onMutated, initialSearch }: {
+  view: ViewKey
+  setView: (view: ViewKey) => void
+  csrfToken: string
+  refreshKey: number
+  onMutated: () => void
+  initialSearch: string
+}) {
+  const [query, setQuery] = useState(initialSearch)
   const [filter, setFilter] = useState('الكل')
-  const filteredOrders = useMemo(() => orders.filter((order) => {
-    const matchesQuery = `${order.id} ${order.customer} ${order.item}`.toLocaleLowerCase('ar').includes(query.toLocaleLowerCase('ar'))
-    return matchesQuery && (filter === 'الكل' || order.status === filter)
-  }), [filter, query])
+  const [notice, setNotice] = useState('')
+  const [pendingId, setPendingId] = useState('')
+  const [productFormOpen, setProductFormOpen] = useState(false)
+  const [formError, setFormError] = useState('')
+  const statusFilter: Record<string, string> = { 'جديد': 'new', 'قيد التجهيز': 'preparing', 'قيد التوصيل': 'out_for_delivery', 'تم التسليم': 'delivered' }
+  const orderPath = `/api/v1/admin/orders?status=${encodeURIComponent(statusFilter[filter] ?? '')}&q=${encodeURIComponent(query)}`
+  const ordersResource = useAdminResource<{ orders: AdminOrder[] }>(orderPath, refreshKey, view === 'orders')
+  const inventoryResource = useAdminResource<{ inventory: AdminProduct[] }>('/api/v1/admin/inventory', refreshKey, view === 'inventory')
+  const productsResource = useAdminResource<{ products: AdminProduct[] }>('/api/v1/admin/products', refreshKey, view === 'products')
+  const customersResource = useAdminResource<{ customers: { id: string; name: string; phone: string; order_count: number }[] }>('/api/v1/admin/customers', refreshKey, view === 'customers')
+  const inquiriesResource = useAdminResource<{ inquiries: AdminInquiry[] }>('/api/v1/admin/inquiries', refreshKey, view === 'customers')
+  const reportsResource = useAdminResource<{ orders_count: number; gross_sales_cents: number; paid_sales_cents: number; customer_count: number }>('/api/v1/admin/reports', refreshKey, view === 'reports')
+  const mutate = async (path: string, method: 'POST' | 'PATCH', body: unknown): Promise<boolean> => {
+    setNotice('')
+    setFormError('')
+    try {
+      await apiRequest(path, { method, body: JSON.stringify(body) }, csrfToken)
+      setNotice('تم حفظ التغيير.')
+      onMutated()
+      return true
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'تعذر حفظ التغيير.')
+      return false
+    }
+  }
+
   if (view === 'orders') return <section className="admin-panel data-panel">
-    <div className="data-toolbar"><div className="filter-tabs">{['الكل', 'قيد التجهيز', 'قيد التوصيل', 'تم التسليم'].map((value) => <button key={value} className={filter === value ? 'active' : ''} type="button" onClick={() => setFilter(value)}>{value}</button>)}</div><label className="table-search"><Icon name="search" size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="ابحث برقم الطلب أو العميل" /></label></div>
-    <div className="table-scroll"><table className="admin-table"><thead><tr><th>رقم الطلب</th><th>العميل</th><th>المنتج</th><th>التاريخ</th><th>الإجمالي</th><th>الحالة</th></tr></thead><tbody>{filteredOrders.map((order) => <tr key={order.id}><td className="order-number">{order.id}</td><td>{order.customer}</td><td>{order.item}</td><td className="table-muted">{order.date}</td><td>{formatAED(order.total)}</td><td><span className={`order-status ${order.status === 'قيد التجهيز' ? 'preparing' : order.status === 'قيد التوصيل' ? 'shipping' : order.status === 'مدفوع' ? 'paid' : 'delivered'}`}>{order.status}</span></td></tr>)}</tbody></table>{filteredOrders.length === 0 && <p className="empty-table">لا توجد طلبات تطابق البحث.</p>}</div>
+    <div className="data-toolbar"><div className="filter-tabs">{['الكل', 'جديد', 'قيد التجهيز', 'قيد التوصيل', 'تم التسليم'].map((value) => <button key={value} className={filter === value ? 'active' : ''} type="button" onClick={() => setFilter(value)}>{value}</button>)}</div><label className="table-search"><Icon name="search" size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="ابحث برقم الطلب أو العميل" /></label></div>
+    {formError && <p className="form-feedback error" role="alert">{formError}</p>}{notice && <p className="form-feedback success" role="status">{notice}</p>}
+    {ordersResource.error ? <p className="resource-message">{ordersResource.error}</p> : ordersResource.loading ? <p className="resource-message">جارٍ تحميل الطلبات…</p> : <div className="table-scroll"><table className="admin-table"><thead><tr><th>رقم الطلب</th><th>العميل</th><th>المنتجات</th><th>التاريخ</th><th>الإجمالي</th><th>الدفع</th><th>الحالة</th><th>تحديث</th></tr></thead><tbody>{ordersResource.data?.orders.map((order) => <tr key={order.id}><td className="order-number">{order.orderNumber}</td><td>{order.customer}<small className="table-subtext">{order.phone}</small></td><td>{order.items.map((item) => `${item.name} × ${item.quantity}`).join('، ')}</td><td className="table-muted">{new Intl.DateTimeFormat('ar-AE', { dateStyle: 'short' }).format(new Date(order.createdAt))}</td><td>{formatCents(order.totalCents)}</td><td><span className="order-status preparing">{order.paymentStatus === 'not_configured' ? 'غير مربوط' : order.paymentStatus}</span></td><td><span className={`order-status ${order.status === 'new' ? 'preparing' : order.status === 'out_for_delivery' ? 'shipping' : order.status === 'delivered' ? 'delivered' : 'paid'}`}>{orderStatusLabels[order.status] ?? order.status}</span></td><td>{order.status !== 'delivered' && order.status !== 'cancelled' && <select aria-label={`تحديث حالة ${order.orderNumber}`} value="" disabled={pendingId === order.id} onChange={(event) => { setPendingId(order.id); void mutate(`/api/v1/admin/orders/${order.id}`, 'PATCH', { status: event.target.value }).finally(() => setPendingId('')) }}><option value="" disabled>تغيير</option>{(order.status === 'new' ? ['preparing', 'cancelled'] : order.status === 'preparing' ? ['ready', 'cancelled'] : order.status === 'ready' ? ['out_for_delivery', 'cancelled'] : ['delivered']).map((status) => <option value={status} key={status}>{orderStatusLabels[status]}</option>)}</select>}</td></tr>)}</tbody></table>{ordersResource.data?.orders.length === 0 && <p className="empty-table">لا توجد طلبات تطابق البحث.</p>}</div>}
   </section>
 
-  if (view === 'inventory') return <div className="admin-panel data-panel"><div className="data-panel-head"><div><h3>مستويات المخزون</h3><p>تنبيهات توضيحية فقط؛ لا يتم تحديث الكميات فعلياً.</p></div><span className="demo-pill">بيانات تجريبية</span></div><StockList /><div className="inventory-note"><Icon name="warning" size={18} /><span>سيتم تفعيل تنبيهات النقص والخصم عند إضافة قاعدة بيانات ومصدر مخزون موحّد.</span></div></div>
+  if (view === 'inventory') return <div className="admin-panel data-panel"><div className="data-panel-head"><div><h3>مستويات المخزون</h3><p>تُسجّل كل تسوية مع السبب والمستخدم في سجل الحركات.</p></div><span className="demo-pill">بيانات المتجر</span></div>{formError && <p className="form-feedback error" role="alert">{formError}</p>}{notice && <p className="form-feedback success" role="status">{notice}</p>}{inventoryResource.error ? <p className="resource-message">{inventoryResource.error}</p> : inventoryResource.loading ? <p className="resource-message">جارٍ تحميل المخزون…</p> : <div className="stock-list">{inventoryResource.data?.inventory.map((item) => <form className="stock-row inventory-edit-row" key={item.id} onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); void mutate(`/api/v1/admin/inventory/${item.id}/adjust`, 'POST', { delta: Number(data.get('delta')), reason: data.get('reason') }) }}><span className={`stock-dot ${item.quantity === 0 ? 'out' : ''}`} /><div className="stock-name"><strong>{item.name}</strong><small>{item.sku} · حد التنبيه {item.lowStockThreshold}</small></div><strong>{item.quantity} متبقي</strong><input name="delta" aria-label={`تغيير كمية ${item.name}`} type="number" step="1" defaultValue="1" /><input name="reason" aria-label={`سبب تعديل ${item.name}`} required maxLength={200} placeholder="سبب التعديل" /><button className="admin-button admin-button-outline" type="submit">تسوية</button></form>)}</div>}<div className="inventory-note"><Icon name="warning" size={18} /><span>الطلب الجديد لا يخصم المخزون؛ يُحجز عند بدء التجهيز، ويُعاد عند الإلغاء وفقاً لسجل الحركات.</span></div></div>
 
   if (view === 'accounting') return <div className="accounting-page">
     <section className="accounting-status-panel"><div className="accounting-icon-large"><Icon name="accounting" size={28} /></div><div className="accounting-status-copy"><span className="connection-status"><i /> غير مرتبط</span><h3>ربط المحاسبة بخطوات آمنة</h3><p>لا يوجد برنامج محاسبة محدد أو حساب تاجر متصل حالياً. هذه الشاشة تعرض مسار الربط المقترح فقط.</p></div><button className="admin-button admin-button-outline" type="button" onClick={() => setView('settings')}>إعداد التكامل <Icon name="chevron" size={16} /></button></section>
@@ -171,22 +277,83 @@ function DataPage({ view, setView }: { view: ViewKey; setView: (view: ViewKey) =
     <div className="secure-note"><Icon name="check" size={18} /><span>مفاتيح الربط تحفظ على الخادم فقط عند تنفيذ التكامل، ولا توضع في واجهة المتصفح أو GitHub.</span></div>
   </div>
 
-  if (view === 'products') return <div className="admin-panel data-panel"><div className="data-panel-head"><div><h3>كتالوج المنتجات</h3><p>معاينة للمنتجات التجريبية المعروضة في واجهة المتجر.</p></div><span className="demo-pill">بيانات تجريبية</span></div><div className="products-preview">{[['باقة ورد وردية', 'FL-RS-014', 385, 'متوفر'], ['باقة الربيع', 'FL-SP-021', 260, 'متوفر'], ['أوركيد أبيض', 'PL-OR-006', 310, 'مخزون منخفض']].map(([name, sku, price, status]) => <article className="product-preview-row" key={sku}><span className="product-swatch"><span>✿</span></span><div className="stock-name"><strong>{name}</strong><small>{sku}</small></div><strong>{formatAED(Number(price))}</strong><span className={`order-status ${status === 'متوفر' ? 'delivered' : 'preparing'}`}>{status}</span></article>)}</div></div>
+  if (view === 'products') return <div className="admin-panel data-panel"><div className="data-panel-head"><div><h3>كتالوج المنتجات</h3><p>الأسعار بوحدة الفلس (1 درهم = 100 فلس).</p></div><button className="admin-button admin-button-dark" type="button" onClick={() => setProductFormOpen((open) => !open)}>{productFormOpen ? 'إغلاق النموذج' : 'إضافة منتج'}</button></div>{formError && <p className="form-feedback error" role="alert">{formError}</p>}{notice && <p className="form-feedback success" role="status">{notice}</p>}{productFormOpen && <form className="product-create-form" onSubmit={(event) => { event.preventDefault(); const form = new FormData(event.currentTarget); void mutate('/api/v1/admin/products', 'POST', { sku: form.get('sku'), name: form.get('name'), category: form.get('category'), priceCents: Math.round(Number(form.get('price')) * 100), quantity: Number(form.get('quantity')), lowStockThreshold: Number(form.get('threshold')), image: '' }).then((saved) => { if (saved) setProductFormOpen(false) }) }}><label>رمز SKU<input name="sku" required maxLength={40} /></label><label>اسم المنتج<input name="name" required maxLength={120} /></label><label>التصنيف<input name="category" required maxLength={80} /></label><label>السعر (درهم)<input name="price" type="number" min="0" step="0.01" required /></label><label>الكمية<input name="quantity" type="number" min="0" step="1" defaultValue="0" required /></label><label>حد التنبيه<input name="threshold" type="number" min="0" step="1" defaultValue="5" required /></label><button className="admin-button admin-button-dark" type="submit">حفظ المنتج</button></form>}{productsResource.error ? <p className="resource-message">{productsResource.error}</p> : productsResource.loading ? <p className="resource-message">جارٍ تحميل المنتجات…</p> : <div className="products-preview">{productsResource.data?.products.map((product) => <article className="product-preview-row" key={product.id}><span className="product-swatch"><span>✿</span></span><div className="stock-name"><strong>{product.name}</strong><small>{product.sku} · {product.category}</small></div><strong>{formatCents(product.priceCents)}</strong><span className={`order-status ${product.active ? 'delivered' : 'preparing'}`}>{product.active ? 'نشط' : 'مخفي'}</span><button type="button" className="admin-button admin-button-outline" onClick={() => void mutate(`/api/v1/admin/products/${product.id}`, 'PATCH', { active: !product.active })}>{product.active ? 'إخفاء' : 'تفعيل'}</button></article>)}</div>}</div>
 
-  if (view === 'customers') return <div className="admin-panel data-panel"><div className="data-panel-head"><div><h3>ملخص العملاء</h3><p>أسماء ومؤشرات تمثيلية لتصميم واجهة CRM، وليست بيانات أشخاص حقيقيين.</p></div><span className="demo-pill">بيانات تجريبية</span></div><div className="customer-metrics"><article><span>إجمالي العملاء</span><strong>1,284</strong></article><article><span>عملاء متكررون</span><strong>32%</strong></article><article><span>انضموا هذا الشهر</span><strong>86</strong></article></div><div className="customer-list">{[['ليان أحمد', '3 طلبات', 'عميل متكرر'], ['عمر خالد', 'طلبان', 'عميل نشط'], ['مريم سعيد', 'طلب واحد', 'عميل جديد']].map(([name, count, label]) => <div className="customer-row" key={name}><span className="customer-avatar">{name.charAt(0)}</span><strong>{name}</strong><span>{count}</span><span className="table-muted">{label}</span></div>)}</div></div>
+  if (view === 'customers') return <div className="crm-stack"><div className="admin-panel data-panel"><div className="data-panel-head"><div><h3>العملاء</h3><p>بيانات أساسية لازمة للطلبات؛ لا توجد أدوات تسويق أو تصدير جماعي.</p></div><span className="demo-pill">بيانات المتجر</span></div>{customersResource.error ? <p className="resource-message">{customersResource.error}</p> : customersResource.loading ? <p className="resource-message">جارٍ تحميل العملاء…</p> : <><div className="customer-metrics"><article><span>إجمالي العملاء</span><strong>{customersResource.data?.customers.length ?? 0}</strong></article><article><span>طلبات مسجلة</span><strong>{customersResource.data?.customers.reduce((sum, item) => sum + item.order_count, 0) ?? 0}</strong></article><article><span>موافقة الخصوصية</span><strong>مسجلة</strong></article></div><div className="customer-list">{customersResource.data?.customers.map((customer) => <div className="customer-row" key={customer.id}><span className="customer-avatar">{customer.name.charAt(0)}</span><strong>{customer.name}</strong><span>{customer.order_count} طلب</span><span className="table-muted" dir="ltr">{customer.phone}</span></div>)}</div></>}</div><div className="admin-panel data-panel"><div className="data-panel-head"><div><h3>استفسارات العملاء</h3><p>البيانات الشخصية متاحة لموظفي الإدارة المصرح لهم فقط.</p></div></div>{inquiriesResource.error ? <p className="resource-message">{inquiriesResource.error}</p> : inquiriesResource.loading ? <p className="resource-message">جارٍ تحميل الاستفسارات…</p> : inquiriesResource.data?.inquiries.length ? <div className="inquiry-list">{inquiriesResource.data.inquiries.map((inquiry) => <article className="inquiry-row" key={inquiry.id}><div><strong>{inquiry.customer_name} · {inquiry.topic}</strong><small dir="ltr">{inquiry.customer_phone}</small><p>{inquiry.message}</p></div><select aria-label={`حالة استفسار ${inquiry.customer_name}`} value={inquiry.status} onChange={(event) => void mutate(`/api/v1/admin/inquiries/${inquiry.id}`, 'PATCH', { status: event.target.value })}><option value="new">جديد</option><option value="in_progress">قيد المتابعة</option><option value="resolved">تم الحل</option><option value="closed">مغلق</option></select></article>)}</div> : <p className="empty-table">لا توجد استفسارات مسجلة.</p>}</div></div>
 
   if (view === 'delivery') return <div className="admin-panel data-panel"><div className="data-panel-head"><div><h3>إدارة التوصيل</h3><p>لا يوجد مزود توصيل مربوط بعد.</p></div><span className="connection-status"><i /> غير مرتبط</span></div><div className="delivery-options">{[['توصيل اليوم نفسه', 'متاح بعد اختيار شركة التوصيل وتأكيد التغطية.'], ['توصيل اليوم التالي', 'تحدد المدن والأسعار من اتفاقية المزود.'], ['موعد يختاره العميل', 'يتطلب API يدعم الفترات والسعة المتاحة.']].map(([heading, detail]) => <article key={heading}><span className="delivery-icon"><Icon name="delivery" /></span><div><strong>{heading}</strong><p>{detail}</p></div></article>)}</div><button className="admin-button admin-button-outline" type="button" onClick={() => setView('settings')}>إعداد مزود التوصيل <Icon name="chevron" size={16} /></button></div>
 
-  if (view === 'reports') return <div className="reports-grid">{[['إجمالي المبيعات', 'AED 28,450', '+12.8%', 'آخر 7 أيام'], ['صافي المبيعات', 'AED 24,980', '+9.4%', 'بعد الخصومات والمرتجعات'], ['متوسط الطلب', 'AED 351', '+4.6%', 'لكل طلب مكتمل'], ['الطلبات المنجزة', '68', '+11.2%', 'خلال آخر 7 أيام']].map(([heading, value, delta, caption]) => <article className="admin-panel report-card" key={heading}><span>{heading}</span><strong>{value}</strong><small><Icon name="trend" size={14} /> {delta}</small><p>{caption}</p></article>)}<p className="report-disclaimer">الأرقام تجريبية للتصميم. صافي الربح الحقيقي يحتاج تكاليف المنتجات والمصاريف والرسوم والبيانات المحاسبية المعتمدة.</p></div>
+  if (view === 'reports') return <div className="reports-grid">{reportsResource.error ? <p className="resource-message">{reportsResource.error}</p> : reportsResource.loading ? <p className="resource-message">جارٍ تحميل التقارير…</p> : <>{[['إجمالي المبيعات غير الملغاة', formatCents(reportsResource.data?.gross_sales_cents ?? 0), 'آخر 7 أيام'], ['المبالغ المدفوعة', formatCents(reportsResource.data?.paid_sales_cents ?? 0), 'من الطلبات المسجلة كمدفوعة'], ['الطلبات', String(reportsResource.data?.orders_count ?? 0), 'آخر 7 أيام'], ['العملاء', String(reportsResource.data?.customer_count ?? 0), 'للطلبات ضمن الفترة']].map(([heading, value, caption]) => <article className="admin-panel report-card" key={heading}><span>{heading}</span><strong>{value}</strong><p>{caption}</p></article>)}</>}<p className="report-disclaimer">هذه أرقام تشغيلية وليست قائمة أرباح وخسائر محاسبية. لا توجد مزامنة دفع أو محاسبة حتى ربط المزود وإدخال الرسوم والتكاليف.</p></div>
 
   if (view === 'settings') return <div className="settings-list">{[['بيانات المتجر', 'اسم النشاط، العملة، ومعلومات التواصل'], ['المستخدمون والصلاحيات', 'إضافة أعضاء الفريق وتحديد ما يمكنهم الوصول إليه'], ['التوصيل', 'مناطق الخدمة، الأسعار، ومواعيد التسليم'], ['التكاملات', 'المحاسبة، الدفع، والتوصيل'], ['الأمان', 'المصادقة متعددة العوامل وسجل تغييرات الإدارة']].map(([heading, detail]) => <button className="admin-panel setting-row" key={heading} type="button"><span><strong>{heading}</strong><small>{detail}</small></span><Icon name="chevron" /></button>)}</div>
 
-  return <Overview setView={setView} />
+  return <Overview setView={setView} refreshKey={refreshKey} />
 }
 
 function AdminDashboard() {
+  const [authState, setAuthState] = useState<'loading' | 'signed_out' | 'signed_in' | 'offline'>('loading')
+  const [csrfToken, setCsrfToken] = useState('')
+  const [adminEmail, setAdminEmail] = useState('')
+  const [authError, setAuthError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    apiRequest<{ email: string; csrfToken: string }>('/api/v1/admin/session').then((session) => {
+      if (!active) return
+      setAdminEmail(session.email)
+      setCsrfToken(session.csrfToken)
+      setAuthState('signed_in')
+    }).catch((error: unknown) => {
+      if (!active) return
+      const message = error instanceof Error ? error.message : ''
+      if (message.includes('سجّل الدخول')) setAuthState('signed_out')
+      else {
+        setAuthError(message || 'تعذر الاتصال بخادم الإدارة.')
+        setAuthState('offline')
+      }
+    })
+    return () => { active = false }
+  }, [])
+
+  if (authState === 'loading') return <div className="admin-auth-screen" dir="rtl"><div className="admin-auth-card"><span className="admin-brand-mark">ن</span><p>جارٍ التحقق من جلسة الإدارة…</p></div></div>
+  if (authState === 'signed_out') return <AdminLogin onSignedIn={(email, token) => { setAdminEmail(email); setCsrfToken(token); setAuthState('signed_in') }} />
+  if (authState === 'offline') return <div className="admin-auth-screen" dir="rtl"><div className="admin-auth-card"><span className="admin-brand-mark">ن</span><h1>لوحة الإدارة غير متصلة</h1><p>{authError}</p><p>لا تعرض هذه الصفحة بيانات تجريبية كأنها بيانات المتجر. تحقق من خادم API وإعداداته ثم أعد تحميل الصفحة.</p><button className="admin-button admin-button-dark" type="button" onClick={() => window.location.reload()}>إعادة المحاولة</button></div></div>
+
+  return <AuthenticatedDashboard csrfToken={csrfToken} adminEmail={adminEmail} onLogout={() => { setAuthState('signed_out'); setCsrfToken('') }} />
+}
+
+function AdminLogin({ onSignedIn }: { onSignedIn: (email: string, csrfToken: string) => void }) {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [totpCode, setTotpCode] = useState('')
+  const [error, setError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  return <div className="admin-auth-screen" dir="rtl"><form className="admin-auth-card" onSubmit={(event) => {
+    event.preventDefault()
+    setError('')
+    setSubmitting(true)
+    void apiRequest<{ email: string; csrfToken: string }>('/api/v1/admin/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password, totpCode }),
+    }).then((session) => onSignedIn(session.email, session.csrfToken)).catch((reason: unknown) => {
+      setError(reason instanceof Error ? reason.message : 'تعذر تسجيل الدخول.')
+    }).finally(() => setSubmitting(false))
+  }}>
+    <span className="admin-brand-mark">ن</span><p className="admin-eyebrow">زهور نوفا · إدارة المتجر</p><h1>تسجيل الدخول</h1><p>استخدم بيانات الإدارة التي أُعدت في إعدادات خادم API.</p>
+    <label>البريد الإلكتروني<input type="email" autoComplete="username" required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+    <label>كلمة المرور<input type="password" autoComplete="current-password" required maxLength={256} value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+    <label>رمز المصادقة الثنائية<input type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6} required value={totpCode} onChange={(event) => setTotpCode(event.target.value.replace(/\D/g, '').slice(0, 6))} /></label>
+    {error && <p className="form-feedback error" role="alert">{error}</p>}
+    <button className="admin-button admin-button-dark" type="submit" disabled={submitting}>{submitting ? 'جارٍ التحقق…' : 'دخول آمن'}</button>
+    <small>يلزم كلمة المرور ورمز تطبيق المصادقة الثنائية. لا يوجد دخول افتراضي.</small>
+  </form></div>
+}
+
+function AuthenticatedDashboard({ csrfToken, adminEmail, onLogout }: { csrfToken: string; adminEmail: string; onLogout: () => void }) {
   const [activeView, setActiveView] = useState<ViewKey>('overview')
+  const [refreshKey, setRefreshKey] = useState(0)
   const [search, setSearch] = useState('')
+  const [appliedSearch, setAppliedSearch] = useState('')
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const currentTitle = sectionTitles[activeView]
@@ -195,16 +362,15 @@ function AdminDashboard() {
     <aside className={`admin-sidebar ${mobileNavOpen ? 'mobile-open' : ''}`}>
       <a className="admin-brand" href="/" aria-label="العودة إلى متجر نوفا"><span className="admin-brand-mark">ن</span><span><strong>زهور نوفا</strong><small>لوحة إدارة المتجر</small></span></a>
       <div className="sidebar-label">القائمة الرئيسية</div>
-      <nav className="admin-nav" aria-label="قائمة لوحة الإدارة">{navigation.map((item) => <button type="button" key={item.key} className={activeView === item.key ? 'active' : ''} onClick={() => { setActiveView(item.key); setMobileNavOpen(false) }}><Icon name={item.icon} size={19} /><span>{item.label}</span>{item.key === 'orders' && <small>4</small>}</button>)}</nav>
-      <div className="sidebar-help"><span className="help-mark">✿</span><strong>نحن هنا لمساعدتك</strong><p>مساحة تجريبية للتعرّف على لوحة نوفا.</p><button type="button" onClick={() => setActiveView('settings')}>مركز المساعدة <Icon name="arrow" size={14} /></button></div>
-      <button className="admin-profile" type="button"><span className="profile-avatar">م</span><span><strong>محمد</strong><small>مدير المتجر · تجريبي</small></span><Icon name="chevron" size={16} /></button>
+      <nav className="admin-nav" aria-label="قائمة لوحة الإدارة">{navigation.map((item) => <button type="button" key={item.key} className={activeView === item.key ? 'active' : ''} onClick={() => { setActiveView(item.key); setMobileNavOpen(false) }}><Icon name={item.icon} size={19} /><span>{item.label}</span></button>)}</nav>
+      <div className="sidebar-help"><span className="help-mark">✿</span><strong>مساعدة وإعدادات</strong><p>إدارة الطلبات والمخزون وبيانات العملاء.</p><button type="button" onClick={() => setActiveView('settings')}>إعدادات النظام <Icon name="arrow" size={14} /></button></div>
+      <button className="admin-profile" type="button" onClick={() => void apiRequest('/api/v1/admin/logout', { method: 'POST' }, csrfToken).then(onLogout).catch((error: unknown) => setSearch(error instanceof Error ? error.message : 'تعذر تسجيل الخروج.'))}><span className="profile-avatar">{adminEmail.charAt(0).toLocaleUpperCase()}</span><span><strong>{adminEmail}</strong><small>مدير النظام · خروج</small></span><Icon name="chevron" size={16} /></button>
     </aside>
     <div className="admin-main">
-      <header className="admin-topbar"><button className="mobile-menu-toggle" type="button" aria-label="فتح القائمة" onClick={() => setMobileNavOpen((open) => !open)}>☰</button><div className="admin-breadcrumb"><span>زهور نوفا</span><Icon name="chevron" size={14} /><strong>{currentTitle.title}</strong></div><div className="topbar-actions"><label className="admin-search"><Icon name="search" size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="ابحث في لوحة الإدارة" /></label><div className="notification-wrap"><button className="notification-button" type="button" aria-label="الإشعارات" aria-expanded={notificationsOpen} onClick={() => setNotificationsOpen((open) => !open)}><Icon name="bell" size={19} /><i /></button>{notificationsOpen && <div className="notification-popover"><strong>الإشعارات</strong><p><Icon name="warning" size={16} /> 3 منتجات تحتاج متابعة المخزون.</p><p><Icon name="orders" size={16} /> لديك 4 طلبات جديدة.</p><small>معاينة إشعارات · بيانات تجريبية</small></div>}</div><a className="store-preview-link" href="/"><span>معاينة المتجر</span><Icon name="arrow" size={15} /></a></div></header>
-      <main className="admin-content"><div className="admin-page-heading"><div><p className="admin-eyebrow">{currentTitle.description}</p><h1>{currentTitle.title}</h1></div><span className="demo-pill"><i /> بيئة تجريبية</span></div>
-        {search && activeView !== 'overview' && <p className="search-hint">البحث العام: {search} · يمكنك استخدام البحث داخل الطلبات.</p>}
-        {activeView === 'overview' ? <Overview setView={setActiveView} /> : <DataPage view={activeView} setView={setActiveView} />}
-        <footer className="admin-footer"><span>زهور نوفا · لوحة معاينة</span><span>كل الأرقام والأسماء المعروضة تجريبية ولا تمثل سجلات فعلية.</span></footer>
+      <header className="admin-topbar"><button className="mobile-menu-toggle" type="button" aria-label="فتح القائمة" onClick={() => setMobileNavOpen((open) => !open)}>☰</button><div className="admin-breadcrumb"><span>زهور نوفا</span><Icon name="chevron" size={14} /><strong>{currentTitle.title}</strong></div><div className="topbar-actions"><label className="admin-search"><Icon name="search" size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && search.trim()) { setAppliedSearch(search.trim()); setActiveView('orders'); setMobileNavOpen(false) } }} placeholder="ابحث في الطلبات ثم اضغط Enter" /></label><div className="notification-wrap"><button className="notification-button" type="button" aria-label="الإشعارات" aria-expanded={notificationsOpen} onClick={() => setNotificationsOpen((open) => !open)}><Icon name="bell" size={19} /><i /></button>{notificationsOpen && <div className="notification-popover"><strong>الإشعارات</strong><p><Icon name="warning" size={16} /> التنبيهات الفعلية تظهر في لوحة المخزون والطلبات.</p><p><Icon name="orders" size={16} /> البريد والرسائل النصية غير مفعّلة.</p><small>فعّل قناة الإشعار بعد اختيار المزود.</small></div>}</div><a className="store-preview-link" href="/"><span>معاينة المتجر</span><Icon name="arrow" size={15} /></a></div></header>
+      <main className="admin-content"><div className="admin-page-heading"><div><p className="admin-eyebrow">{currentTitle.description}</p><h1>{currentTitle.title}</h1></div><span className="demo-pill"><i /> متصل بقاعدة البيانات</span></div>
+        {activeView === 'overview' ? <Overview setView={setActiveView} refreshKey={refreshKey} /> : <DataPage key={`${activeView}:${appliedSearch}`} view={activeView} setView={setActiveView} csrfToken={csrfToken} refreshKey={refreshKey} onMutated={() => setRefreshKey((key) => key + 1)} initialSearch={activeView === 'orders' ? appliedSearch : ''} />}
+        <footer className="admin-footer"><span>زهور نوفا · لوحة الإدارة</span><span>الدفع والمحاسبة والتوصيل تعرض غير متصل حتى إعداد مزوديها.</span></footer>
       </main>
     </div>
   </div>
