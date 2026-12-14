@@ -2,7 +2,8 @@ import AdminDashboard from './admin/AdminDashboard'
 import { StorefrontApp } from './storefront/StorefrontApp'
 
 function isAdminPath(pathname: string) {
-  return pathname === '/admin' || pathname.startsWith('/admin/')
+  const normalized = pathname.replace(/^\/nova-flowers-dubai(?=\/|$)/, '')
+  return normalized === '/admin' || normalized.startsWith('/admin/')
 }
 
 function App() {

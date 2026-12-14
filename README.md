@@ -41,6 +41,17 @@ npm run build
 
 ## النشر المجاني للمعاينة
 
+يمكن نشر الواجهة الثابتة على GitHub Pages من فرع `gh-pages`:
+
+```bash
+npm run build:pages
+npm run prepare:pages
+```
+
+الموقع العام للواجهة هو `https://qassimalsmadi.github.io/nova-flowers-dubai/`.
+واجهة الداش بورد العامة هي `https://qassimalsmadi.github.io/nova-flowers-dubai/admin`.
+GitHub Pages يستضيف الواجهة الثابتة فقط؛ الباك إند وقاعدة PostgreSQL يحتاجان استضافة منفصلة.
+
 تم تجهيز إعداد Netlify في `netlify.toml` لبناء الواجهة ونشرها بعد ربط المستودع من حساب Netlify. الباك إند له صورة Docker مستقلة (`apps/api/Dockerfile`) ويحتاج منصة حاويات وقاعدة PostgreSQL مُدارة:
 
 - Build command: `npm run check && npm run configure:web-headers`
