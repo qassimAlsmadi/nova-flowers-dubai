@@ -6,6 +6,7 @@ import type { ViewKey } from './constants'
 import { apiRequest } from './lib/api'
 import { AccountingView } from './views/AccountingView'
 import { CustomersView } from './views/CustomersView'
+import { DataToolsView } from './views/DataToolsView'
 import { DeliveryView } from './views/DeliveryView'
 import { InventoryView } from './views/InventoryView'
 import { OrdersView } from './views/OrdersView'
@@ -63,6 +64,8 @@ function AuthenticatedDashboard({ csrfToken, adminEmail, onLogout }: Authenticat
         return <AccountingView {...viewProps} onNavigate={navigate} />
       case 'reports':
         return <ReportsView refreshKey={refreshKey} />
+      case 'data':
+        return <DataToolsView {...viewProps} />
       case 'settings':
         return <SettingsView {...viewProps} />
       default:

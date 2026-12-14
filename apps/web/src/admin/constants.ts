@@ -9,6 +9,7 @@ export type ViewKey =
   | 'delivery'
   | 'accounting'
   | 'reports'
+  | 'data'
   | 'settings'
 
 export type IconName =
@@ -44,6 +45,7 @@ export const navigation: { key: ViewKey; label: string; icon: IconName }[] = [
   { key: 'delivery', label: 'التوصيل', icon: 'delivery' },
   { key: 'accounting', label: 'المحاسبة', icon: 'accounting' },
   { key: 'reports', label: 'التقارير', icon: 'reports' },
+  { key: 'data', label: 'البيانات والنسخ', icon: 'download' },
   { key: 'settings', label: 'الإعدادات', icon: 'settings' },
 ]
 
@@ -56,6 +58,7 @@ export const sectionTitles: Record<ViewKey, { title: string; description: string
   delivery: { title: 'التوصيل', description: 'خدمات التوصيل ومتابعة الشحنات.' },
   accounting: { title: 'المحاسبة', description: 'حالة الربط المحاسبي وخطوات التكامل المقترحة.' },
   reports: { title: 'التقارير', description: 'مؤشرات مالية وتشغيلية مبنية على سجلات المتجر.' },
+  data: { title: 'البيانات والنسخ', description: 'استيراد وتصدير Excel وPDF وقاعدة البيانات.' },
   settings: { title: 'الإعدادات', description: 'إعدادات المتجر والتكاملات والصلاحيات.' },
 }
 

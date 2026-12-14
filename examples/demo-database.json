@@ -1,0 +1,133 @@
+{
+  "schemaVersion": 1,
+  "mode": "replace",
+  "exportedAt": "2026-12-14T12:00:00.000Z",
+  "tables": {
+    "products": [
+      {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "sku": "DEMO-ROSE-01",
+        "name": "باقة ورد روز",
+        "category": "باقات",
+        "price_cents": 24900,
+        "image": "",
+        "active": true,
+        "quantity": 18,
+        "low_stock_threshold": 4,
+        "created_at": "2026-12-14T09:00:00.000Z",
+        "updated_at": "2026-12-14T09:00:00.000Z"
+      },
+      {
+        "id": "22222222-2222-4222-8222-222222222222",
+        "sku": "DEMO-TULIP-02",
+        "name": "توليب الربيع",
+        "category": "ورد موسمي",
+        "price_cents": 18900,
+        "image": "",
+        "active": true,
+        "quantity": 12,
+        "low_stock_threshold": 3,
+        "created_at": "2026-12-14T09:10:00.000Z",
+        "updated_at": "2026-12-14T09:10:00.000Z"
+      },
+      {
+        "id": "33333333-3333-4333-8333-333333333333",
+        "sku": "DEMO-PLANT-03",
+        "name": "نبتة داخلية",
+        "category": "نباتات داخلية",
+        "price_cents": 9900,
+        "image": "",
+        "active": true,
+        "quantity": 9,
+        "low_stock_threshold": 2,
+        "created_at": "2026-12-14T09:20:00.000Z",
+        "updated_at": "2026-12-14T09:20:00.000Z"
+      }
+    ],
+    "customers": [
+      {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "name": "عميل تجريبي 1",
+        "phone": "+971501111111",
+        "privacy_consent_at": "2026-12-14T09:30:00.000Z",
+        "created_at": "2026-12-14T09:30:00.000Z"
+      },
+      {
+        "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "name": "عميل تجريبي 2",
+        "phone": "+971502222222",
+        "privacy_consent_at": "2026-12-14T09:40:00.000Z",
+        "created_at": "2026-12-14T09:40:00.000Z"
+      }
+    ],
+    "inquiries": [],
+    "orders": [
+      {
+        "id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "order_number": "NV-DEMO-001",
+        "customer_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "total_cents": 24900,
+        "status": "new",
+        "payment_status": "not_configured",
+        "delivery_status": "not_configured",
+        "inventory_reserved": false,
+        "created_at": "2026-12-14T09:50:00.000Z",
+        "updated_at": "2026-12-14T09:50:00.000Z"
+      },
+      {
+        "id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        "order_number": "NV-DEMO-002",
+        "customer_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "total_cents": 28800,
+        "status": "delivered",
+        "payment_status": "not_configured",
+        "delivery_status": "delivered",
+        "inventory_reserved": false,
+        "created_at": "2026-12-13T11:00:00.000Z",
+        "updated_at": "2026-12-13T15:00:00.000Z"
+      }
+    ],
+    "order_items": [
+      {
+        "order_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "line_number": 1,
+        "product_id": "11111111-1111-4111-8111-111111111111",
+        "sku": "DEMO-ROSE-01",
+        "name": "باقة ورد روز",
+        "quantity": 1,
+        "unit_price_cents": 24900
+      },
+      {
+        "order_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        "line_number": 1,
+        "product_id": "22222222-2222-4222-8222-222222222222",
+        "sku": "DEMO-TULIP-02",
+        "name": "توليب الربيع",
+        "quantity": 1,
+        "unit_price_cents": 18900
+      },
+      {
+        "order_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        "line_number": 2,
+        "product_id": "33333333-3333-4333-8333-333333333333",
+        "sku": "DEMO-PLANT-03",
+        "name": "نبتة داخلية",
+        "quantity": 1,
+        "unit_price_cents": 9900
+      }
+    ],
+    "inventory_movements": [],
+    "app_settings": [
+      {
+        "key": "store",
+        "value": {
+          "name": "زهور نوفا",
+          "currency": "AED",
+          "market": "Dubai, UAE",
+          "status": "demo"
+        },
+        "updated_at": "2026-12-14T12:00:00.000Z"
+      }
+    ]
+  }
+}

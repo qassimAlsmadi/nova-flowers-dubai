@@ -13,7 +13,7 @@
     "dev:api": "npm run dev --workspace @nova/api",
     "local": "node scripts/start-local.mjs",
     "build": "npm run build --workspace @nova/web",
-    "build:pages": "GITHUB_PAGES=true npm run build",
+    "build:pages": "GITHUB_PAGES=true VITE_API_BASE_URL=https://nova-api.onrender.com npm run build && npm run configure:web-headers",
     "prepare:pages": "node scripts/prepare-pages.mjs",
     "typecheck": "npm run typecheck --workspace @nova/web",
     "lint": "oxlint apps packages tests",

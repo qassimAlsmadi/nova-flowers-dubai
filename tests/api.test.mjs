@@ -261,6 +261,51 @@ if (!databaseUrl) {
     assert.equal((await pool.query('SELECT COUNT(*)::int AS count FROM inventory_movements WHERE product_id = $1', [product.id])).rows[0].count, 1)
   })
 
+  test('Excel product import upserts validated rows', async () => {
+    const session = await login()
+    const imported = await adminRequest('/api/v1/admin/products/import', {
+      method: 'POST',
+      session,
+      body: {
+        products: [
+          {
+            sku: 'TEST-ROSE-01',
+            name: 'باقة مستوردة',
+            category: 'باقات',
+            priceCents: 9900,
+            quantity: 8,
+            lowStockThreshold: 2,
+            active: true,
+          },
+          {
+            sku: 'TEST-IMPORT-02',
+            name: 'نبتة مستوردة',
+            category: 'نباتات داخلية',
+            priceCents: 4500,
+            quantity: 4,
+            lowStockThreshold: 1,
+            active: true,
+          },
+        ],
+      },
+    })
+    assert.equal(imported.status, 200)
+    assert.equal((await imported.json()).imported, 2)
+    const result = await pool.query(
+      `SELECT sku, name, price_cents, quantity FROM products
+       WHERE sku IN ('TEST-ROSE-01', 'TEST-IMPORT-02') ORDER BY sku`,
+    )
+    assert.deepEqual(result.rows, [
+      { sku: 'TEST-IMPORT-02', name: 'نبتة مستوردة', price_cents: 4500, quantity: 4 },
+      { sku: 'TEST-ROSE-01', name: 'باقة مستوردة', price_cents: 9900, quantity: 8 },
+    ])
+    await pool.query(
+      `UPDATE products SET name = 'باقة اختبار', price_cents = 12500, quantity = 5,
+       low_stock_threshold = 2, active = TRUE, image = '', updated_at = NOW()
+       WHERE sku = 'TEST-ROSE-01'`,
+    )
+  })
+
   test('order transitions reserve and restore inventory exactly once', async () => {
     const session = await login()
     const create = await fetch(`${baseUrl}/api/v1/orders`, {
@@ -359,5 +404,33 @@ if (!databaseUrl) {
     assert.equal(saveSetting.status, 200)
     await pool.query('DELETE FROM orders WHERE id = $1', [previousOrderId])
     await pool.query('DELETE FROM customers WHERE id = $1', [previousCustomerId])
+  })
+
+  test('database export and replace import preserve operational tables', async () => {
+    const session = await login()
+    const exported = await adminRequest('/api/v1/admin/database/export', { session })
+    assert.equal(exported.status, 200)
+    const backup = await exported.json()
+    assert.equal(backup.schemaVersion, 1)
+    assert.equal(backup.mode, 'replace')
+    assert.equal(backup.tables.products.length >= 2, true)
+    assert.equal(backup.tables.orders.length >= 2, true)
+    assert.equal(backup.tables.order_items.length >= 2, true)
+
+    const imported = await adminRequest('/api/v1/admin/database/import', {
+      method: 'POST',
+      session,
+      body: backup,
+    })
+    assert.equal(imported.status, 200)
+    const result = await imported.json()
+    assert.equal(result.imported.products, backup.tables.products.length)
+    assert.equal(result.imported.orders, backup.tables.orders.length)
+    assert.equal(result.imported.order_items, backup.tables.order_items.length)
+
+    const restored = await adminRequest('/api/v1/admin/database/export', { session })
+    const restoredBackup = await restored.json()
+    assert.deepEqual(restoredBackup.tables.products, backup.tables.products)
+    assert.deepEqual(restoredBackup.tables.orders, backup.tables.orders)
   })
 }

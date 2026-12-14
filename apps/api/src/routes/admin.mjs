@@ -30,6 +30,8 @@ const SESSION_LIFETIME_MS = 8 * 60 * 60 * 1000
 const LOGIN_WINDOW_MS = 15 * 60 * 1000
 const LOGIN_ATTEMPT_LIMIT = 8
 const MAX_TRACKED_ADDRESSES = 10000
+const MAX_PRODUCT_IMPORT_ROWS = 2000
+const MAX_DATABASE_IMPORT_BYTES = 10 * 1024 * 1024
 
 const ORDER_WITH_CUSTOMER_SELECT = `
   SELECT o.id, o.order_number, o.customer_id, o.total_cents, o.status, o.payment_status,
@@ -127,6 +129,73 @@ const PROVIDERS = Object.freeze({
     { id: 'sage', name: 'Sage' },
   ],
 })
+
+const DATABASE_EXPORT_TABLES = Object.freeze({
+  products: [
+    'id', 'sku', 'name', 'category', 'price_cents', 'image', 'active', 'quantity',
+    'low_stock_threshold', 'created_at', 'updated_at',
+  ],
+  customers: ['id', 'name', 'phone', 'privacy_consent_at', 'created_at'],
+  inquiries: [
+    'id', 'customer_id', 'topic', 'message', 'status', 'created_at', 'updated_at',
+  ],
+  orders: [
+    'id', 'order_number', 'customer_id', 'total_cents', 'status', 'payment_status',
+    'delivery_status', 'inventory_reserved', 'created_at', 'updated_at',
+  ],
+  order_items: [
+    'order_id', 'line_number', 'product_id', 'sku', 'name', 'quantity',
+    'unit_price_cents',
+  ],
+  inventory_movements: [
+    'id', 'product_id', 'delta', 'reason', 'actor', 'created_at',
+  ],
+  app_settings: ['key', 'value', 'updated_at'],
+})
+
+function databaseImportError(message) {
+  const error = new Error(message)
+  error.status = 422
+  return error
+}
+
+function validateDatabaseBackup(body) {
+  if (body.schemaVersion !== 1 || body.mode !== 'replace') {
+    throw databaseImportError('يجب أن يكون ملف الاستيراد نسخة قاعدة بيانات مدعومة بوضع replace.')
+  }
+  if (!body.tables || typeof body.tables !== 'object' || Array.isArray(body.tables)) {
+    throw databaseImportError('ملف قاعدة البيانات لا يحتوي على جداول صالحة.')
+  }
+  for (const table of Object.keys(DATABASE_EXPORT_TABLES)) {
+    if (!Array.isArray(body.tables[table])) {
+      throw databaseImportError(`جدول ${table} مفقود من ملف قاعدة البيانات.`)
+    }
+  }
+  if (body.tables.products.length > 5000 || body.tables.customers.length > 10000 ||
+    body.tables.orders.length > 20000 || body.tables.order_items.length > 50000 ||
+    body.tables.inquiries.length > 10000 || body.tables.inventory_movements.length > 50000 ||
+    body.tables.app_settings.length > 100) {
+    throw databaseImportError('ملف قاعدة البيانات أكبر من الحد المسموح للاستيراد.')
+  }
+}
+
+async function insertDatabaseRows(client, table, rows) {
+  const columns = DATABASE_EXPORT_TABLES[table]
+  for (const row of rows) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) {
+      throw databaseImportError(`صف غير صالح في جدول ${table}.`)
+    }
+    const values = columns.map((column) => row[column])
+    if (values.some((value) => value === undefined)) {
+      throw databaseImportError(`صف ناقص في جدول ${table}.`)
+    }
+    const placeholders = columns.map((_, index) => `$${index + 1}`).join(', ')
+    await client.query(
+      `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${placeholders})`,
+      values,
+    )
+  }
+}
 
 export function createAdminRoutes({
   pool,
@@ -630,6 +699,127 @@ export function createAdminRoutes({
     sendJson(response, 200, { setting: rows[0] })
   }
 
+  async function handleImportProducts(request, response) {
+    const body = await readJsonBody(request, { maxBytes: 2 * 1024 * 1024 })
+    if (!Array.isArray(body.products) || body.products.length < 1 ||
+      body.products.length > MAX_PRODUCT_IMPORT_ROWS) {
+      sendError(response, 422, 'validation_failed', 'يجب أن تحتوي ملف Excel على 1–2000 منتج.')
+      return
+    }
+    for (const product of body.products) {
+      const errors = validateProduct(product)
+      if (errors.length || ('active' in product && typeof product.active !== 'boolean')) {
+        sendError(response, 422, 'validation_failed', errors[0] ?? 'حالة النشاط غير صالحة.')
+        return
+      }
+    }
+
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      let imported = 0
+      for (const product of body.products) {
+        await client.query(
+          `INSERT INTO products (
+            id, sku, name, category, price_cents, image, active, quantity, low_stock_threshold
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+          ON CONFLICT (sku) DO UPDATE SET
+            name = EXCLUDED.name,
+            category = EXCLUDED.category,
+            price_cents = EXCLUDED.price_cents,
+            image = EXCLUDED.image,
+            active = EXCLUDED.active,
+            quantity = EXCLUDED.quantity,
+            low_stock_threshold = EXCLUDED.low_stock_threshold,
+            updated_at = NOW()`,
+          [
+            randomUUID(),
+            product.sku.trim(),
+            product.name.trim(),
+            product.category.trim(),
+            product.priceCents,
+            product.image ?? '',
+            product.active ?? true,
+            product.quantity,
+            product.lowStockThreshold,
+          ],
+        )
+        imported += 1
+      }
+      await client.query('COMMIT')
+      sendJson(response, 200, { imported })
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally {
+      client.release()
+    }
+  }
+
+  async function handleExportDatabase(response) {
+    const [products, customers, inquiries, orders, orderItems, inventoryMovements, settings] =
+      await Promise.all([
+        pool.query(`SELECT ${DATABASE_EXPORT_TABLES.products.join(', ')} FROM products ORDER BY created_at`),
+        pool.query(`SELECT ${DATABASE_EXPORT_TABLES.customers.join(', ')} FROM customers ORDER BY created_at`),
+        pool.query(`SELECT ${DATABASE_EXPORT_TABLES.inquiries.join(', ')} FROM inquiries ORDER BY created_at`),
+        pool.query(`SELECT ${DATABASE_EXPORT_TABLES.orders.join(', ')} FROM orders ORDER BY created_at`),
+        pool.query(`SELECT ${DATABASE_EXPORT_TABLES.order_items.join(', ')} FROM order_items ORDER BY order_id, line_number`),
+        pool.query(`SELECT ${DATABASE_EXPORT_TABLES.inventory_movements.join(', ')} FROM inventory_movements ORDER BY created_at`),
+        pool.query(`SELECT ${DATABASE_EXPORT_TABLES.app_settings.join(', ')} FROM app_settings ORDER BY key`),
+      ])
+    sendJson(response, 200, {
+      schemaVersion: 1,
+      mode: 'replace',
+      exportedAt: new Date().toISOString(),
+      tables: {
+        products: products.rows,
+        customers: customers.rows,
+        inquiries: inquiries.rows,
+        orders: orders.rows,
+        order_items: orderItems.rows,
+        inventory_movements: inventoryMovements.rows,
+        app_settings: settings.rows,
+      },
+    })
+  }
+
+  async function handleImportDatabase(request, response) {
+    const body = await readJsonBody(request, { maxBytes: MAX_DATABASE_IMPORT_BYTES })
+    validateDatabaseBackup(body)
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      await client.query(
+        `TRUNCATE inventory_movements, order_items, orders, inquiries, customers, products,
+         app_settings CASCADE`,
+      )
+      await insertDatabaseRows(client, 'products', body.tables.products)
+      await insertDatabaseRows(client, 'customers', body.tables.customers)
+      await insertDatabaseRows(client, 'inquiries', body.tables.inquiries)
+      await insertDatabaseRows(client, 'orders', body.tables.orders)
+      await insertDatabaseRows(client, 'order_items', body.tables.order_items)
+      await insertDatabaseRows(client, 'inventory_movements', body.tables.inventory_movements)
+      await insertDatabaseRows(client, 'app_settings', body.tables.app_settings)
+      await client.query('COMMIT')
+      sendJson(response, 200, {
+        imported: {
+          products: body.tables.products.length,
+          customers: body.tables.customers.length,
+          inquiries: body.tables.inquiries.length,
+          orders: body.tables.orders.length,
+          order_items: body.tables.order_items.length,
+          inventory_movements: body.tables.inventory_movements.length,
+          app_settings: body.tables.app_settings.length,
+        },
+      })
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally {
+      client.release()
+    }
+  }
+
   return {
     async handle({ request, response, method, path, url }) {
       if (path === '/api/v1/admin/login' && method === 'POST') {
@@ -710,6 +900,18 @@ export function createAdminRoutes({
       }
       if (path === '/api/v1/admin/settings' && method === 'PATCH') {
         await handleUpdateSettings(request, response)
+        return true
+      }
+      if (path === '/api/v1/admin/products/import' && method === 'POST') {
+        await handleImportProducts(request, response)
+        return true
+      }
+      if (path === '/api/v1/admin/database/export' && method === 'GET') {
+        await handleExportDatabase(response)
+        return true
+      }
+      if (path === '/api/v1/admin/database/import' && method === 'POST') {
+        await handleImportDatabase(request, response)
         return true
       }
 

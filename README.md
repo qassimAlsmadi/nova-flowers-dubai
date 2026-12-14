@@ -52,6 +52,12 @@ npm run prepare:pages
 واجهة الداش بورد العامة هي `https://qassimalsmadi.github.io/nova-flowers-dubai/admin`.
 GitHub Pages يستضيف الواجهة الثابتة فقط؛ الباك إند وقاعدة PostgreSQL يحتاجان استضافة منفصلة.
 
+لإنشاء API وقاعدة PostgreSQL المجانية على Render، افتح:
+
+https://render.com/deploy?repo=https://github.com/qassimAlsmadi/nova-flowers-dubai
+
+سيطلب Render البريد وكلمة مرور المدير. لا تُحفظ القيم في Git؛ أدخلها في Dashboard عند إنشاء الخدمة.
+
 تم تجهيز إعداد Netlify في `netlify.toml` لبناء الواجهة ونشرها بعد ربط المستودع من حساب Netlify. الباك إند له صورة Docker مستقلة (`apps/api/Dockerfile`) ويحتاج منصة حاويات وقاعدة PostgreSQL مُدارة:
 
 - Build command: `npm run check && npm run configure:web-headers`
