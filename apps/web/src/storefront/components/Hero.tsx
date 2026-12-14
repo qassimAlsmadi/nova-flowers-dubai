@@ -1,3 +1,5 @@
+import { assetUrl } from '../lib/assets'
+
 export function Hero() {
   return (
     <section className="hero" id="top">
@@ -15,7 +17,7 @@ export function Hero() {
       <div className="hero-visual">
         <img
           className="hero-photo"
-          src="/images/bouquet-editorial.jpg"
+          src={assetUrl('/images/bouquet-editorial.jpg')}
           alt="باقة زهور ناعمة بألوان عاجية وزهرية"
           fetchPriority="high"
         />
