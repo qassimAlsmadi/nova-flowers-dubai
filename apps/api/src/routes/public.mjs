@@ -106,20 +106,29 @@ export function createPublicRoutes({ pool }) {
       )
       const orderNumber = `NV-${randomUUID().slice(0, 8).toUpperCase()}`
       const { rows } = await client.query(
-        `INSERT INTO orders (id, order_number, customer_id, items, total_cents, status)
-         VALUES ($1,$2,$3,$4,$5,'new')
-         RETURNING id, order_number, items, total_cents, status, payment_status, delivery_status, created_at`,
+        `INSERT INTO orders (id, order_number, customer_id, total_cents, status)
+         VALUES ($1,$2,$3,$4,'new')
+         RETURNING id, order_number, total_cents, status, payment_status, delivery_status, created_at`,
         [
           randomUUID(),
           orderNumber,
           customerResult.rows[0].id,
-          JSON.stringify(items),
           totalCents,
         ],
       )
+      await client.query(
+        `INSERT INTO order_items (
+          order_id, line_number, product_id, sku, name, quantity, unit_price_cents
+        )
+        SELECT $1, item.ordinality::INTEGER, (item.value->>'productId')::UUID,
+          item.value->>'sku', item.value->>'name', (item.value->>'quantity')::INTEGER,
+          (item.value->>'unitPriceCents')::INTEGER
+        FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY AS item(value, ordinality)`,
+        [rows[0].id, JSON.stringify(items)],
+      )
       await client.query('COMMIT')
       sendJson(response, 201, {
-        order: rows[0],
+        order: { ...rows[0], items },
         notice: 'تم تسجيل طلبك المبدئي؛ الدفع والتوصيل غير متصلين بعد، وسيتواصل المتجر لتأكيده.',
       })
     } catch (error) {

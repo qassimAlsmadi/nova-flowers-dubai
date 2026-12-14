@@ -11,8 +11,9 @@ The repository uses npm workspaces to keep the web app, API, and shared definiti
 | `apps/api/src/lib/` | Shared validation, crypto, HTTP response, and database mapping helpers |
 | `apps/api/src/domain/` | Order and inquiry states, transitions, and setting keys |
 | `apps/api/src/config.mjs` | Environment configuration validation and runtime flags |
-| `apps/api/src/db.mjs` | PostgreSQL pool and schema initialization |
-| `apps/api/src/schema.sql` | Relational product, customer, inquiry, order, inventory-ledger, TOTP, and session tables |
+| `apps/api/src/db.mjs` | PostgreSQL pool, serialized schema initialization, and versioned migration runner |
+| `apps/api/src/schema.sql` | Product, customer, inquiry, order, inventory-ledger, TOTP, session tables, and query indexes |
+| `apps/api/src/migrations/` | Versioned database changes, including legacy order-item backfill |
 | `apps/api/Dockerfile` | Standalone non-root API container for a container hosting provider |
 | `packages/shared/` | Catalog data, currency formatting, route constants, and shared declarations |
 | `tests/` | PostgreSQL API integration, unit, and shared-data tests |
@@ -28,4 +29,4 @@ Before sharing a change, run `npm run check`. The PostgreSQL integration suite r
 
 ## Data ownership
 
-The demonstration catalog and currency formatting live in `packages/shared/`. Live products, customer submissions, and order requests are stored by the API in PostgreSQL. Do not treat initial order requests as paid or scheduled deliveries.
+The demonstration catalog and currency formatting live in `packages/shared/`. Live products, customer submissions, order requests, and normalized order lines are stored by the API in PostgreSQL. Dashboard revenue shares use non-cancelled order totals and Dubai calendar dates. Do not treat initial order requests as paid or scheduled deliveries.

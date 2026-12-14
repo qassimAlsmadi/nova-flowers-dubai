@@ -78,6 +78,44 @@ if (!databaseUrl) {
     })
   }
 
+  test('startup migration backfills legacy JSON order items', async () => {
+    const customerId = randomUUID()
+    const orderId = randomUUID()
+    const item = {
+      productId,
+      sku: 'TEST-ROSE-01',
+      name: 'باقة تاريخية',
+      quantity: 3,
+      unitPriceCents: 12500,
+    }
+    await pool.query(
+      'INSERT INTO customers (id, name, phone, privacy_consent_at) VALUES ($1, $2, $3, NOW())',
+      [customerId, 'عميل ترحيل', `+97150${randomUUID().replaceAll('-', '').slice(0, 7)}`],
+    )
+    await pool.query(
+      `INSERT INTO orders (id, order_number, customer_id, items, total_cents, status)
+       VALUES ($1, $2, $3, $4::jsonb, $5, 'new')`,
+      [orderId, `NV-${randomUUID().slice(0, 8)}`, customerId, JSON.stringify([item]), 37500],
+    )
+    await pool.query('DELETE FROM schema_migrations WHERE version = 1')
+    await initializeApiDatabase(pool)
+
+    const migrated = await pool.query(
+      `SELECT product_id, sku, name, quantity, unit_price_cents
+       FROM order_items WHERE order_id = $1`,
+      [orderId],
+    )
+    assert.deepEqual(migrated.rows, [{
+      product_id: productId,
+      sku: item.sku,
+      name: item.name,
+      quantity: item.quantity,
+      unit_price_cents: item.unitPriceCents,
+    }])
+    await pool.query('DELETE FROM orders WHERE id = $1', [orderId])
+    await pool.query('DELETE FROM customers WHERE id = $1', [customerId])
+  })
+
   test('health and public catalog use persistent PostgreSQL data with security headers', async () => {
     const health = await fetch(`${baseUrl}${API_ROUTES.health}`)
     assert.equal(health.status, 200)
@@ -191,6 +229,23 @@ if (!databaseUrl) {
     assert.equal(order.payment_status, 'not_configured')
     assert.equal(order.items[0].unitPriceCents, 12500)
     assert.equal((await pool.query('SELECT quantity FROM products WHERE id = $1', [productId])).rows[0].quantity, 5)
+    const persistedItems = await pool.query(
+      'SELECT product_id, sku, name, quantity, unit_price_cents FROM order_items WHERE order_id = $1',
+      [order.id],
+    )
+    assert.deepEqual(persistedItems.rows, [{
+      product_id: productId,
+      sku: 'TEST-ROSE-01',
+      name: 'باقة اختبار',
+      quantity: 2,
+      unit_price_cents: 12500,
+    }])
+    assert.equal((await pool.query('SELECT items FROM orders WHERE id = $1', [order.id])).rows[0].items, null)
+    await initializeApiDatabase(pool)
+    assert.equal(
+      (await pool.query('SELECT COUNT(*)::int AS count FROM order_items WHERE order_id = $1', [order.id])).rows[0].count,
+      1,
+    )
   })
 
   test('product validation, inventory ledger, and insufficient-stock rollback are enforced', async () => {
@@ -254,6 +309,25 @@ if (!databaseUrl) {
   })
 
   test('dashboard and financial reports derive metrics from persisted records', async () => {
+    const previousCustomerId = randomUUID()
+    const previousOrderId = randomUUID()
+    await pool.query(
+      'INSERT INTO customers (id, name, phone, privacy_consent_at) VALUES ($1, $2, $3, NOW())',
+      [previousCustomerId, 'عميل سابق', '+971502223333'],
+    )
+    await pool.query(
+      `INSERT INTO orders (id, order_number, customer_id, total_cents, status, created_at)
+       VALUES ($1, $2, $3, 10000, 'new',
+         (date_trunc('day', NOW() AT TIME ZONE 'Asia/Dubai') - INTERVAL '1 day' + INTERVAL '12 hours')
+         AT TIME ZONE 'Asia/Dubai')`,
+      [previousOrderId, `NV-${randomUUID().slice(0, 8)}`, previousCustomerId],
+    )
+    await pool.query(
+      `INSERT INTO order_items (order_id, line_number, product_id, sku, name, quantity, unit_price_cents)
+       VALUES ($1, 1, $2, 'TEST-ROSE-01', 'باقة مميزة', 1, 10000)`,
+      [previousOrderId, productId],
+    )
+
     const session = await login()
     const dashboard = await adminRequest('/api/v1/admin/dashboard', { session })
     assert.equal(dashboard.status, 200)
@@ -265,7 +339,17 @@ if (!databaseUrl) {
     assert.equal(data.recentOrders.length > 0, true)
     assert.equal(typeof data.lowStockCount, 'number')
     assert.equal(Array.isArray(data.dailySales), true)
+    assert.equal(data.dailySales.length, 7)
+    assert.equal(data.dailySales.reduce((sum, point) => sum + point.sales_cents, 0), 35000)
+    assert.equal(data.dailySales.filter((point) => point.sales_cents === 0).length, 5)
+    assert.equal(data.dailySales.reduce((sum, point) => sum + point.share_percent, 0), 100)
+    assert.deepEqual(
+      data.dailySales.filter((point) => point.sales_cents > 0).map((point) => point.share_percent),
+      [28.57, 71.43],
+    )
     assert.equal(Array.isArray(data.topProducts), true)
+    assert.equal(data.topProducts[0].share_percent, 71.43)
+    assert.equal(data.topProducts[1].share_percent, 28.57)
 
     const reports = await adminRequest('/api/v1/admin/reports', { session })
     assert.equal(reports.status, 200)
@@ -274,8 +358,12 @@ if (!databaseUrl) {
     assert.equal(typeof report.gross_sales_cents, 'number')
     assert.equal(typeof report.customer_count, 'number')
     assert.equal(Array.isArray(report.daily), true)
+    assert.equal(report.daily.length, 7)
+    assert.equal(report.daily.reduce((sum, point) => sum + point.share_percent, 0), 100)
     assert.equal(Array.isArray(report.statusCounts), true)
     assert.equal(Array.isArray(report.topProducts), true)
+    assert.equal(report.topProducts[0].share_percent, 71.43)
+    assert.equal(report.topProducts[1].share_percent, 28.57)
 
     const settings = await adminRequest('/api/v1/admin/settings', { session })
     assert.equal(settings.status, 200)
@@ -290,5 +378,7 @@ if (!databaseUrl) {
       body: { key: 'payments', value: { provider: 'paytabs', status: 'pending_credentials' } },
     })
     assert.equal(saveSetting.status, 200)
+    await pool.query('DELETE FROM orders WHERE id = $1', [previousOrderId])
+    await pool.query('DELETE FROM customers WHERE id = $1', [previousCustomerId])
   })
 }

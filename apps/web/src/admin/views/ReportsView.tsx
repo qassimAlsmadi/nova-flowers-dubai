@@ -2,7 +2,7 @@ import type { AdminReportsData } from '@nova/shared'
 import { SalesChart } from '../components/SalesChart'
 import { orderStatusLabels } from '../constants'
 import { useAdminResource } from '../hooks/useAdminResource'
-import { formatCents } from '../lib/format'
+import { formatCents, formatPercent } from '../lib/format'
 
 export function ReportsView({ refreshKey }: { refreshKey: number }) {
   const reports = useAdminResource<AdminReportsData>('/api/v1/admin/reports', refreshKey)
@@ -19,7 +19,7 @@ export function ReportsView({ refreshKey }: { refreshKey: number }) {
   ] as const
 
   const topProducts = data?.topProducts ?? []
-  const maxRevenue = topProducts[0]?.revenue_cents || 1
+  const dailySales = data?.daily ?? []
 
   return (
     <div className="reports-page">
@@ -53,9 +53,12 @@ export function ReportsView({ refreshKey }: { refreshKey: number }) {
                 <div>
                   <strong>{product.name}</strong>
                   <small>{product.quantity} قطعة</small>
-                  <i><b style={{ width: `${Math.max(6, (product.revenue_cents / maxRevenue) * 100)}%` }} /></i>
+                  <i><b style={{ width: `${Math.min(100, Math.max(0, product.share_percent))}%` }} /></i>
                 </div>
-                <strong>{formatCents(product.revenue_cents)}</strong>
+                <div className="top-product-metrics">
+                  <strong>{formatCents(product.revenue_cents)}</strong>
+                  <small>{formatPercent(product.share_percent)} من الإجمالي</small>
+                </div>
               </div>
             ))}
             {topProducts.length === 0 && (
@@ -64,6 +67,38 @@ export function ReportsView({ refreshKey }: { refreshKey: number }) {
           </div>
         </section>
       </div>
+
+      <section className="admin-panel share-chart-panel">
+        <div className="panel-heading">
+          <div>
+            <h3>حصة كل يوم من المبيعات</h3>
+            <p>النسبة من إجمالي المبيعات غير الملغاة خلال آخر 7 أيام</p>
+          </div>
+          <span className="report-badge">النسب المئوية</span>
+        </div>
+        <div className="daily-share-chart">
+          {dailySales.map((point) => (
+            <div className="daily-share-row" key={point.label}>
+              <strong>{point.label}</strong>
+              <div className="daily-share-values">
+                <span>{formatCents(point.sales_cents)}</span>
+                <div
+                  className="daily-share-track"
+                  role="progressbar"
+                  aria-label={`${point.label}: ${formatPercent(point.share_percent)} من المبيعات`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={point.share_percent}
+                >
+                  <i style={{ width: `${Math.min(100, Math.max(0, point.share_percent))}%` }} />
+                </div>
+              </div>
+              <strong>{formatPercent(point.share_percent)}</strong>
+            </div>
+          ))}
+          {dailySales.length === 0 && <p className="empty-table">لا توجد بيانات للفترة.</p>}
+        </div>
+      </section>
 
       <section className="admin-panel funnel-panel">
         <div className="panel-heading">

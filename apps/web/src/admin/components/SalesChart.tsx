@@ -1,5 +1,5 @@
 import type { DailySalesPoint } from '@nova/shared'
-import { formatCents } from '../lib/format'
+import { formatCents, formatPercent } from '../lib/format'
 
 export function SalesChart({ points }: { points: DailySalesPoint[] }) {
   const values = points.map((point) => point.sales_cents / 100)
@@ -41,7 +41,9 @@ export function SalesChart({ points }: { points: DailySalesPoint[] }) {
           <g key={`${points[index]?.label}-${index}`}>
             <circle className="chart-dot" cx={point.x} cy={point.y} r="4" />
             <title>
-              {points[index]?.label}: {formatCents(points[index]?.sales_cents ?? 0)} · {points[index]?.orders_count} طلبات
+              {points[index]?.label}: {formatCents(points[index]?.sales_cents ?? 0)} ·
+              {' '}{formatPercent(points[index]?.share_percent ?? 0)} من الإجمالي ·
+              {' '}{points[index]?.orders_count} طلبات
             </title>
           </g>
         ))}

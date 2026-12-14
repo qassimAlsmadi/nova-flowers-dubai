@@ -33,6 +33,76 @@ const LOGIN_WINDOW_MS = 15 * 60 * 1000
 const LOGIN_ATTEMPT_LIMIT = 8
 const MAX_TRACKED_ADDRESSES = 10000
 
+const ORDER_WITH_CUSTOMER_SELECT = `
+  SELECT o.id, o.order_number, o.customer_id, o.total_cents, o.status, o.payment_status,
+    o.delivery_status, o.inventory_reserved, o.created_at, o.updated_at,
+    COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'productId', oi.product_id,
+        'sku', oi.sku,
+        'name', oi.name,
+        'quantity', oi.quantity,
+        'unitPriceCents', oi.unit_price_cents
+      ) ORDER BY oi.line_number)
+      FROM order_items oi WHERE oi.order_id = o.id
+    ), '[]'::jsonb) AS items,
+    c.name AS customer_name, c.phone AS customer_phone
+  FROM orders o
+  JOIN customers c ON c.id = o.customer_id
+`
+
+const DAILY_SALES_QUERY = `
+  WITH calendar AS (
+    SELECT generate_series(
+      date_trunc('day', NOW() AT TIME ZONE 'Asia/Dubai') - INTERVAL '6 days',
+      date_trunc('day', NOW() AT TIME ZONE 'Asia/Dubai'),
+      INTERVAL '1 day'
+    ) AS day_start
+  ), daily AS (
+    SELECT calendar.day_start,
+      COALESCE(SUM(o.total_cents) FILTER (WHERE o.status <> 'cancelled'), 0)::int AS sales_cents,
+      COUNT(o.id)::int AS orders_count
+    FROM calendar
+    LEFT JOIN orders o
+      ON o.created_at >= (calendar.day_start AT TIME ZONE 'Asia/Dubai')
+      AND o.created_at < NOW()
+      AND o.created_at < ((calendar.day_start + INTERVAL '1 day') AT TIME ZONE 'Asia/Dubai')
+    GROUP BY calendar.day_start
+  )
+  SELECT to_char(day_start, 'DD/MM') AS label, sales_cents, orders_count,
+    CASE WHEN SUM(sales_cents) OVER () > 0
+      THEN ROUND(100.0 * sales_cents / NULLIF(SUM(sales_cents) OVER (), 0), 2)
+      ELSE 0
+    END::float8 AS share_percent
+  FROM daily
+  ORDER BY day_start
+`
+
+const TOP_PRODUCTS_QUERY = `
+  WITH product_sales AS (
+    SELECT oi.name,
+      SUM(oi.quantity)::int AS quantity,
+      SUM(oi.quantity::bigint * oi.unit_price_cents)::int AS revenue_cents
+    FROM orders o
+    JOIN order_items oi ON oi.order_id = o.id
+    WHERE o.status <> 'cancelled'
+      AND o.created_at >= (
+        (date_trunc('day', NOW() AT TIME ZONE 'Asia/Dubai') - INTERVAL '6 days')
+        AT TIME ZONE 'Asia/Dubai'
+      )
+      AND o.created_at < NOW()
+    GROUP BY oi.name
+  ), product_shares AS (
+    SELECT name, quantity, revenue_cents,
+      ROUND(100.0 * revenue_cents / NULLIF(SUM(revenue_cents) OVER (), 0), 2)::float8 AS share_percent
+    FROM product_sales
+  )
+  SELECT name, quantity, revenue_cents, share_percent
+  FROM product_shares
+  ORDER BY revenue_cents DESC
+  LIMIT 5
+`
+
 const PROVIDERS = Object.freeze({
   payments: [
     { id: 'paypal', name: 'PayPal', methods: ['بطاقات دولية', 'PayPal'] },
@@ -208,26 +278,22 @@ export function createAdminRoutes({
           COUNT(*)::int AS order_count,
           COUNT(*) FILTER (WHERE status <> 'cancelled')::int AS sale_order_count,
           COUNT(*) FILTER (WHERE status = 'new')::int AS new_order_count
-          FROM orders WHERE created_at >= date_trunc('day', NOW())`),
+          FROM orders
+          WHERE created_at >= (
+            date_trunc('day', NOW() AT TIME ZONE 'Asia/Dubai') AT TIME ZONE 'Asia/Dubai'
+          ) AND created_at < NOW()`),
         pool.query(
-          `SELECT status, COUNT(*)::int AS count FROM orders WHERE created_at >= NOW() - INTERVAL '7 days' GROUP BY status`,
+          `SELECT status, COUNT(*)::int AS count FROM orders
+           WHERE created_at >= (
+             (date_trunc('day', NOW() AT TIME ZONE 'Asia/Dubai') - INTERVAL '6 days')
+             AT TIME ZONE 'Asia/Dubai'
+           ) AND created_at < NOW() GROUP BY status`,
         ),
         pool.query(`SELECT COUNT(*) FILTER (WHERE quantity <= low_stock_threshold)::int AS low_stock_count,
           COUNT(*) FILTER (WHERE quantity = 0)::int AS out_of_stock_count FROM products WHERE active = TRUE`),
-        pool.query(`SELECT o.*, c.name AS customer_name, c.phone AS customer_phone FROM orders o
-          JOIN customers c ON c.id = o.customer_id ORDER BY o.created_at DESC LIMIT 5`),
-        pool.query(`SELECT to_char(created_at, 'Dy') AS label,
-          date_trunc('day', created_at) AS day,
-          COALESCE(SUM(total_cents) FILTER (WHERE status <> 'cancelled'), 0)::int AS sales_cents,
-          COUNT(*) FILTER (WHERE status <> 'cancelled')::int AS orders_count
-          FROM orders WHERE created_at >= date_trunc('day', NOW()) - INTERVAL '6 days'
-          GROUP BY 1, 2 ORDER BY 2`),
-        pool.query(`SELECT item->>'name' AS name,
-          SUM((item->>'quantity')::int)::int AS quantity,
-          SUM((item->>'quantity')::int * (item->>'unitPriceCents')::int)::int AS revenue_cents
-          FROM orders o CROSS JOIN LATERAL jsonb_array_elements(o.items) AS item
-          WHERE o.status <> 'cancelled' AND o.created_at >= NOW() - INTERVAL '7 days'
-          GROUP BY item->>'name' ORDER BY revenue_cents DESC LIMIT 5`),
+        pool.query(`${ORDER_WITH_CUSTOMER_SELECT} ORDER BY o.created_at DESC LIMIT 5`),
+        pool.query(DAILY_SALES_QUERY),
+        pool.query(TOP_PRODUCTS_QUERY),
       ])
     sendJson(response, 200, {
       salesTodayCents: sales.rows[0].total_cents,
@@ -247,8 +313,7 @@ export function createAdminRoutes({
     const status = requestUrl.searchParams.get('status')
     const query = requestUrl.searchParams.get('q')?.trim().slice(0, 100) ?? ''
     const { rows } = await pool.query(
-      `SELECT o.*, c.name AS customer_name, c.phone AS customer_phone FROM orders o
-       JOIN customers c ON c.id = o.customer_id
+      `${ORDER_WITH_CUSTOMER_SELECT}
        WHERE ($1::text IS NULL OR o.status = $1)
        AND ($2 = '' OR o.order_number ILIKE '%' || $2 || '%' OR c.name ILIKE '%' || $2 || '%' OR c.phone ILIKE '%' || $2 || '%')
        ORDER BY o.created_at DESC LIMIT 100`,
@@ -279,8 +344,23 @@ export function createAdminRoutes({
         sendError(response, 409, 'invalid_transition', 'لا يمكن نقل الطلب إلى هذه الحالة.')
         return
       }
+      const needsInventoryItems =
+        (current.status === 'new' && body.status === 'preparing') ||
+        (body.status === 'cancelled' && current.inventory_reserved)
+      const inventoryItems = needsInventoryItems
+        ? await client.query(
+            `SELECT product_id AS "productId", sku, name, quantity
+             FROM order_items WHERE order_id = $1 ORDER BY line_number`,
+            [orderId],
+          )
+        : null
+      if (needsInventoryItems && !inventoryItems?.rowCount) {
+        await client.query('ROLLBACK')
+        sendError(response, 409, 'order_items_missing', 'تعذر العثور على تفاصيل عناصر الطلب.')
+        return
+      }
       if (current.status === 'new' && body.status === 'preparing') {
-        for (const item of current.items) {
+        for (const item of inventoryItems.rows) {
           const { rows } = await client.query(
             'UPDATE products SET quantity = quantity - $1, updated_at = NOW() WHERE id = $2 AND active = TRUE AND quantity >= $1 RETURNING id, quantity',
             [item.quantity, item.productId],
@@ -304,7 +384,7 @@ export function createAdminRoutes({
         await client.query('UPDATE orders SET inventory_reserved = TRUE WHERE id = $1', [orderId])
       }
       if (body.status === 'cancelled' && current.inventory_reserved) {
-        for (const item of current.items) {
+        for (const item of inventoryItems.rows) {
           await client.query(
             'UPDATE products SET quantity = quantity + $1, updated_at = NOW() WHERE id = $2',
             [item.quantity, item.productId],
@@ -329,7 +409,7 @@ export function createAdminRoutes({
         [body.status, orderId],
       )
       const order = await client.query(
-        'SELECT o.*, c.name AS customer_name, c.phone AS customer_phone FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = $1',
+        `${ORDER_WITH_CUSTOMER_SELECT} WHERE o.id = $1`,
         [orderId],
       )
       await client.query('COMMIT')
@@ -516,21 +596,18 @@ export function createAdminRoutes({
         CASE WHEN COUNT(*) FILTER (WHERE status NOT IN ('cancelled')) > 0
           THEN (SUM(total_cents) FILTER (WHERE status NOT IN ('cancelled')) / COUNT(*) FILTER (WHERE status NOT IN ('cancelled')))::int
           ELSE 0 END AS average_order_cents
-        FROM orders WHERE created_at >= NOW() - INTERVAL '7 days'`),
-      pool.query(`SELECT to_char(created_at, 'Dy') AS label,
-        date_trunc('day', created_at) AS day,
-        COALESCE(SUM(total_cents) FILTER (WHERE status <> 'cancelled'), 0)::int AS sales_cents,
-        COUNT(*)::int AS orders_count
-        FROM orders WHERE created_at >= NOW() - INTERVAL '7 days'
-        GROUP BY 1, 2 ORDER BY 2`),
+        FROM orders
+        WHERE created_at >= (
+          (date_trunc('day', NOW() AT TIME ZONE 'Asia/Dubai') - INTERVAL '6 days')
+          AT TIME ZONE 'Asia/Dubai'
+        ) AND created_at < NOW()`),
+      pool.query(DAILY_SALES_QUERY),
       pool.query(`SELECT status, COUNT(*)::int AS count FROM orders
-        WHERE created_at >= NOW() - INTERVAL '7 days' GROUP BY status`),
-      pool.query(`SELECT item->>'name' AS name,
-        SUM((item->>'quantity')::int)::int AS quantity,
-        SUM((item->>'quantity')::int * (item->>'unitPriceCents')::int)::int AS revenue_cents
-        FROM orders o CROSS JOIN LATERAL jsonb_array_elements(o.items) AS item
-        WHERE o.status <> 'cancelled' AND o.created_at >= NOW() - INTERVAL '7 days'
-        GROUP BY item->>'name' ORDER BY revenue_cents DESC LIMIT 5`),
+        WHERE created_at >= (
+          (date_trunc('day', NOW() AT TIME ZONE 'Asia/Dubai') - INTERVAL '6 days')
+          AT TIME ZONE 'Asia/Dubai'
+        ) AND created_at < NOW() GROUP BY status`),
+      pool.query(TOP_PRODUCTS_QUERY),
     ])
     sendJson(response, 200, {
       period: '7d',

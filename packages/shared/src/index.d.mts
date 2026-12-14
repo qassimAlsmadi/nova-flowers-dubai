@@ -110,12 +110,14 @@ export interface DailySalesPoint {
   label: string
   sales_cents: number
   orders_count: number
+  share_percent: number
 }
 
 export interface TopProduct {
   name: string
   quantity: number
   revenue_cents: number
+  share_percent: number
 }
 
 export interface AdminDashboardData {

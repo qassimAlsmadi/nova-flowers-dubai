@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS orders (
   id UUID PRIMARY KEY,
   order_number TEXT NOT NULL UNIQUE,
   customer_id UUID NOT NULL REFERENCES customers(id),
-  items JSONB NOT NULL,
+  items JSONB,
   total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
   status TEXT NOT NULL CHECK (status IN ('new', 'preparing', 'ready', 'out_for_delivery', 'delivered', 'cancelled')),
   payment_status TEXT NOT NULL DEFAULT 'not_configured' CHECK (payment_status IN ('not_configured', 'pending', 'paid', 'failed', 'refunded')),
@@ -72,7 +72,15 @@ CREATE TABLE IF NOT EXISTS app_settings (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version INTEGER PRIMARY KEY,
+  applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS orders_created_at_idx ON orders (created_at DESC);
-CREATE INDEX IF NOT EXISTS orders_status_idx ON orders (status);
+CREATE INDEX IF NOT EXISTS orders_status_created_at_idx ON orders (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS orders_customer_created_at_idx ON orders (customer_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS inventory_movements_product_idx ON inventory_movements (product_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS inquiries_created_at_idx ON inquiries (created_at DESC);
+CREATE INDEX IF NOT EXISTS products_active_created_at_idx ON products (created_at DESC) WHERE active = TRUE;
+CREATE INDEX IF NOT EXISTS products_inventory_order_idx ON products (quantity ASC, name ASC);

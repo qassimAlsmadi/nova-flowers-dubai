@@ -5,7 +5,7 @@ import { SalesChart } from '../components/SalesChart'
 import { StockList } from '../components/StockList'
 import type { ViewKey } from '../constants'
 import { useAdminResource } from '../hooks/useAdminResource'
-import { formatCents } from '../lib/format'
+import { formatCents, formatPercent } from '../lib/format'
 
 interface OverviewViewProps {
   onNavigate: (view: ViewKey) => void
@@ -145,7 +145,10 @@ export function OverviewView({ onNavigate, refreshKey }: OverviewViewProps) {
             {dashboard.data.topProducts.slice(0, 4).map((product, index) => (
               <div className="top-product-row" key={product.name}>
                 <span>{String(index + 1).padStart(2, '0')}</span>
-                <div><strong>{product.name}</strong><small>{product.quantity} قطعة مباعة</small></div>
+                <div>
+                  <strong>{product.name}</strong>
+                  <small>{product.quantity} قطعة · {formatPercent(product.share_percent)} من المبيعات</small>
+                </div>
                 <strong>{formatCents(product.revenue_cents)}</strong>
               </div>
             ))}

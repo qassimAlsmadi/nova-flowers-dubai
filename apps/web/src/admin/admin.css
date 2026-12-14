@@ -238,7 +238,18 @@
 .top-product-row i{height:4px;border-radius:5px;background:#f1ebed;overflow:hidden}
 .top-product-row i b{height:100%;display:block;border-radius:5px;background:linear-gradient(90deg,#9a5d70,#c88d9b)}
 .top-product-row>strong{font-size:10px;color:#714052}
+.top-product-metrics{justify-items:start}
+.top-product-metrics small{white-space:nowrap}
 .top-products-panel{margin-top:14px;padding:17px 18px}
+.share-chart-panel{padding:17px 18px}
+.daily-share-chart{display:grid;gap:11px;margin-top:18px}
+.daily-share-row{display:grid;grid-template-columns:52px minmax(0,1fr) 58px;align-items:center;gap:12px}
+.daily-share-row>strong{font-size:10px;color:#715f68}
+.daily-share-row>strong:last-child{text-align:left;color:#714052}
+.daily-share-values{display:grid;grid-template-columns:76px minmax(0,1fr);align-items:center;gap:10px}
+.daily-share-values>span{font-size:9px;color:#8b7c85}
+.daily-share-track{height:9px;border-radius:10px;background:#f1ebed;overflow:hidden}
+.daily-share-track i{height:100%;display:block;border-radius:10px;background:linear-gradient(90deg,#714052,#c88d9b);transition:width .35s ease}
 .funnel-panel{padding:17px 18px}
 .status-funnel{margin-top:14px;display:grid;gap:9px}
 .funnel-row{display:grid;grid-template-columns:85px minmax(100px,1fr) 34px;align-items:center;gap:10px;color:#715f68;font-size:9px}
@@ -262,6 +273,9 @@
   .provider-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .settings-actions{grid-template-columns:1fr}
   .analytics-grid{grid-template-columns:1fr}
+  .daily-share-row{grid-template-columns:42px minmax(0,1fr) 48px;gap:8px}
+  .daily-share-values{grid-template-columns:65px minmax(0,1fr);gap:7px}
+  .daily-share-row>strong,.daily-share-values>span{font-size:9px}
 }
 @media (max-width:900px){
   .admin-sidebar{width:230px}.admin-main{width:calc(100% - 230px);margin-right:230px}
