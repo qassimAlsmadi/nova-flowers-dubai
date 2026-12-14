@@ -4,7 +4,7 @@
 
 - Node.js HTTP API في `apps/api/src/server.mjs`.
 - PostgreSQL والمخطط في `apps/api/src/schema.sql`.
-- مصادقة TOTP، جلسات مشفّرة الhash، CSRF وأصل متصفح مسموح.
+- كلمة مرور المدير، جلسات مشفّرة الhash، CSRF وأصل متصفح مسموح.
 - عمليات المخزون والطلب داخل معاملات PostgreSQL.
 
 ## مسارات الإدارة

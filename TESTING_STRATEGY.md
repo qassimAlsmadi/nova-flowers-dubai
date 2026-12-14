@@ -9,7 +9,7 @@ Run `npm run check` before proposing or publishing a change. It runs:
 3. Node's built-in test runner for API behavior and shared catalog rules.
 4. A production Vite build.
 
-PostgreSQL API tests cover health and catalog reads, origin allowlisting, password+TOTP login and replay rejection, session/CSRF/logout behavior, inquiry consent and storage, server-calculated order totals, product validation, inventory ledger rollback, order-state transitions with stock reserve/restore, and dashboard/report queries. They bind the API to an ephemeral `127.0.0.1` port and use a PostgreSQL test database; no external provider is called. Without `DATABASE_URL`, the integration suite is visibly skipped rather than reported as passing.
+PostgreSQL API tests cover health and catalog reads, origin allowlisting, password login, session/CSRF/logout behavior, inquiry consent and storage, server-calculated order totals, product validation, inventory ledger rollback, order-state transitions with stock reserve/restore, and dashboard/report queries. They bind the API to an ephemeral `127.0.0.1` port and use a PostgreSQL test database; no external provider is called. Without `DATABASE_URL`, the integration suite is visibly skipped rather than reported as passing.
 
 ## Browser checks
 

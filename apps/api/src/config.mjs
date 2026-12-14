@@ -6,14 +6,9 @@ export function readServerConfig(env = process.env) {
   if (!env.DATABASE_URL) {
     throw new Error('DATABASE_URL is required to start the operational API')
   }
-  if (
-    !env.ADMIN_EMAIL ||
-    !env.ADMIN_PASSWORD ||
-    env.ADMIN_PASSWORD.length < 14 ||
-    !env.ADMIN_TOTP_SECRET
-  ) {
+  if (!env.ADMIN_EMAIL || !env.ADMIN_PASSWORD || env.ADMIN_PASSWORD.length < 14) {
     throw new Error(
-      'Set ADMIN_EMAIL, an ADMIN_PASSWORD of at least 14 characters, and ADMIN_TOTP_SECRET in the server secret store',
+      'Set ADMIN_EMAIL and an ADMIN_PASSWORD of at least 14 characters in the server secret store',
     )
   }
   if (env.ADMIN_PASSWORD.length > 256) {
@@ -33,7 +28,6 @@ export function readServerConfig(env = process.env) {
     databaseUrl: env.DATABASE_URL,
     adminEmail: env.ADMIN_EMAIL,
     adminPassword: env.ADMIN_PASSWORD,
-    adminTotpSecret: env.ADMIN_TOTP_SECRET,
     webOrigin: env.WEB_ORIGIN,
     secureCookies: isProduction,
     databaseSsl: isProduction,

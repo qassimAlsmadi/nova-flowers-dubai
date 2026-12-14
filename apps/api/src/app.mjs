@@ -10,7 +10,6 @@ export function createApiServer({
   pool,
   adminEmail = process.env.ADMIN_EMAIL,
   adminPassword = process.env.ADMIN_PASSWORD,
-  adminTotpSecret = process.env.ADMIN_TOTP_SECRET,
   webOrigin = process.env.WEB_ORIGIN ??
     (process.env.NODE_ENV === 'production' ? undefined : 'http://localhost:5173'),
   secureCookies = process.env.NODE_ENV === 'production',
@@ -23,7 +22,6 @@ export function createApiServer({
     pool,
     adminEmail,
     adminPassword,
-    adminTotpSecret,
     secureCookies,
     clock,
   })

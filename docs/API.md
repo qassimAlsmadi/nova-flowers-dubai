@@ -47,7 +47,7 @@
 
 | المسار | الطريقة | الوصف |
 | --- | --- | --- |
-| `/api/v1/admin/login` | POST | `{ email, password, totpCode }`؛ يضبط كوكي الجلسة ويعيد `csrfToken` |
+| `/api/v1/admin/login` | POST | `{ email, password }`؛ يضبط كوكي الجلسة ويعيد `csrfToken` |
 | `/api/v1/admin/logout` | POST | يحذف الجلسة (يتطلب CSRF) |
 | `/api/v1/admin/session` | GET/HEAD | يعيد البريد و`csrfToken` جديداً (تدوير) |
 | `/api/v1/admin/dashboard` | GET | مؤشرات اليوم وآخر 7 أيام وأحدث الطلبات |
@@ -76,7 +76,7 @@ new → preparing → ready → out_for_delivery → delivered
 ### رموز الأخطاء
 
 `validation_failed`, `unauthorized`, `csrf_invalid`, `origin_forbidden`,
-`login_rate_limited`, `totp_replayed`, `duplicate_value`, `product_unavailable`,
+`login_rate_limited`, `duplicate_value`, `product_unavailable`,
 `insufficient_stock`, `invalid_transition`, `not_found`, `internal_error`.
 
 ## متغيرات بيئة الخادم
@@ -86,7 +86,6 @@ new → preparing → ready → out_for_delivery → delivered
 | `DATABASE_URL` | نعم | اتصال PostgreSQL |
 | `ADMIN_EMAIL` | نعم | مدير واحد حالياً |
 | `ADMIN_PASSWORD` | نعم | 14–256 حرفاً |
-| `ADMIN_TOTP_SECRET` | نعم | Base32 بطول 32–64 حرفاً |
 | `WEB_ORIGIN` | في الإنتاج | أصل كامل بلا `/` |
 | `PORT`, `HOST` | لا | افتراضي `3001` و`127.0.0.1` |
 | `NODE_ENV` | لا | `production` يفعّل TLS وكوكيز Secure |

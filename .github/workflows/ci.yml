@@ -28,7 +28,6 @@ jobs:
       DATABASE_URL: postgres://nova_test:nova_test@localhost:5432/nova_test
       ADMIN_EMAIL: admin@example.test
       ADMIN_PASSWORD: test-password-only-for-ci
-      ADMIN_TOTP_SECRET: JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP
       WEB_ORIGIN: http://127.0.0.1:4173
     steps:
       - name: Check out source

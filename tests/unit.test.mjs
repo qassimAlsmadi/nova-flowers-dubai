@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { createHmac } from 'node:crypto'
 import { test } from 'node:test'
 import { readServerConfig } from '../apps/api/src/config.mjs'
 import {
@@ -8,11 +7,9 @@ import {
   ORDER_STATUSES,
 } from '../apps/api/src/domain/orders.mjs'
 import {
-  decodeBase32,
   sha256,
   verifyPassword,
   createPasswordDigest,
-  verifyTotp,
 } from '../apps/api/src/lib/crypto.mjs'
 import {
   integerField,
@@ -21,24 +18,6 @@ import {
   stringField,
   validateProduct,
 } from '../apps/api/src/lib/validation.mjs'
-
-const SECRET = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'
-
-function totpFor(secret, timestamp) {
-  const counter = Buffer.alloc(8)
-  counter.writeBigUInt64BE(BigInt(Math.floor(timestamp / 30000)))
-  const digest = createHmac('sha1', decodeBase32(secret)).update(counter).digest()
-  const offset = digest[digest.length - 1] & 0x0f
-  return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, '0')
-}
-
-test('TOTP accepts the current step and rejects malformed codes', () => {
-  const now = 1_700_000_000_000
-  assert.equal(verifyTotp(SECRET, totpFor(SECRET, now), now), Math.floor(now / 30000))
-  assert.equal(verifyTotp(SECRET, '12345', now), null)
-  assert.equal(verifyTotp(SECRET, '000000', now + 30 * 30000), null)
-  assert.throws(() => decodeBase32('not-base32!'), TypeError)
-})
 
 test('password digests never match a different password', async () => {
   const digest = createPasswordDigest('a-very-long-test-password')
@@ -97,7 +76,6 @@ test('server configuration fails fast without required secrets', () => {
     DATABASE_URL: 'postgres://local/test',
     ADMIN_EMAIL: 'admin@example.test',
     ADMIN_PASSWORD: 'long-enough-password',
-    ADMIN_TOTP_SECRET: SECRET,
     NODE_ENV: 'development',
   })
   assert.equal(config.port, 3001)
@@ -108,7 +86,6 @@ test('server configuration fails fast without required secrets', () => {
       DATABASE_URL: 'postgres://local/test',
       ADMIN_EMAIL: 'admin@example.test',
       ADMIN_PASSWORD: 'long-enough-password',
-      ADMIN_TOTP_SECRET: SECRET,
       WEB_ORIGIN: 'https://example.test/',
     }),
     /WEB_ORIGIN/,

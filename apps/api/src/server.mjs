@@ -15,7 +15,6 @@ export async function startApiServer(env = process.env) {
     pool,
     adminEmail: config.adminEmail,
     adminPassword: config.adminPassword,
-    adminTotpSecret: config.adminTotpSecret,
     webOrigin: config.webOrigin,
     secureCookies: config.secureCookies,
   })

@@ -12,11 +12,12 @@ The repository uses npm workspaces to keep the web app, API, and shared definiti
 | `apps/api/src/domain/` | Order and inquiry states, transitions, and setting keys |
 | `apps/api/src/config.mjs` | Environment configuration validation and runtime flags |
 | `apps/api/src/db.mjs` | PostgreSQL pool, serialized schema initialization, and versioned migration runner |
-| `apps/api/src/schema.sql` | Product, customer, inquiry, order, inventory-ledger, TOTP, session tables, and query indexes |
+| `apps/api/src/schema.sql` | Product, customer, inquiry, order, inventory-ledger, session tables, and query indexes |
 | `apps/api/src/migrations/` | Versioned database changes, including legacy order-item backfill |
 | `apps/api/Dockerfile` | Standalone non-root API container for a container hosting provider |
 | `packages/shared/` | Catalog data, currency formatting, route constants, and shared declarations |
 | `tests/` | PostgreSQL API integration, unit, and shared-data tests |
+| `scripts/start-local.mjs` | One-command local launcher for PostgreSQL, API, and frontend |
 | `security/` | Security baseline and remaining production requirements |
 | `docs/reports/` | Maintained project reports for architecture, quality, security, and deployment |
 | `.github/workflows/` | Automated checks triggered after pushes and on pull requests |

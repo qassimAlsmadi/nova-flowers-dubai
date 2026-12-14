@@ -7,11 +7,9 @@ import {
 } from '../domain/orders.mjs'
 import {
   createPasswordDigest,
-  decodeBase32,
   safeEqual,
   sha256,
   verifyPassword,
-  verifyTotp,
 } from '../lib/crypto.mjs'
 import {
   SESSION_COOKIE,
@@ -134,13 +132,11 @@ export function createAdminRoutes({
   pool,
   adminEmail,
   adminPassword,
-  adminTotpSecret,
   secureCookies,
   clock = Date.now,
 }) {
   const loginAttempts = new Map()
   const passwordDigest = adminEmail && adminPassword ? createPasswordDigest(adminPassword) : null
-  if (adminTotpSecret) decodeBase32(adminTotpSecret)
 
   async function getSession(request) {
     const token = getCookie(request, SESSION_COOKIE)
@@ -173,12 +169,12 @@ export function createAdminRoutes({
   }
 
   async function handleLogin(request, response) {
-    if (!adminEmail || !adminPassword || !adminTotpSecret || !passwordDigest) {
+    if (!adminEmail || !adminPassword || !passwordDigest) {
       sendError(
         response,
         503,
         'admin_unconfigured',
-        'لم يتم إعداد كلمة المرور والمصادقة الثنائية لمدير النظام على الخادم.',
+        'لم يتم إعداد كلمة مرور مدير النظام على الخادم.',
       )
       return
     }
@@ -207,31 +203,18 @@ export function createAdminRoutes({
     const body = await readJsonBody(request)
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
     const password = typeof body.password === 'string' ? body.password : ''
-    const totpStep = verifyTotp(adminTotpSecret, body.totpCode, now)
     const validCredentials =
       safeEqual(email, adminEmail.toLowerCase()) &&
       (await verifyPassword(password, passwordDigest.salt, passwordDigest.hash))
 
-    if (!validCredentials || totpStep === null) {
+    if (!validCredentials) {
       registerFailedLogin(remoteAddress, now)
       sendError(
         response,
         401,
         'invalid_credentials',
-        'بيانات الدخول أو رمز المصادقة الثنائية غير صحيحة.',
+        'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
       )
-      return
-    }
-
-    const acceptedStep = await pool.query(
-      `INSERT INTO admin_totp_uses (admin_email, last_step) VALUES ($1,$2)
-       ON CONFLICT (admin_email) DO UPDATE SET last_step = EXCLUDED.last_step
-       WHERE admin_totp_uses.last_step < EXCLUDED.last_step RETURNING last_step`,
-      [adminEmail, totpStep],
-    )
-    if (!acceptedStep.rowCount) {
-      registerFailedLogin(remoteAddress, now)
-      sendError(response, 401, 'totp_replayed', 'رمز المصادقة استُخدم مسبقاً. انتظر الرمز التالي.')
       return
     }
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
-import { createHmac, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { API_HEALTH_RESPONSE, API_ROUTES } from '@nova/shared'
 import { createApiServer } from '../apps/api/src/app.mjs'
@@ -9,7 +9,6 @@ import { initializeApiDatabase } from '../apps/api/src/db.mjs'
 const databaseUrl = process.env.DATABASE_URL
 const adminEmail = process.env.ADMIN_EMAIL ?? 'admin@example.test'
 const adminPassword = process.env.ADMIN_PASSWORD ?? 'ci-test-password-with-sufficient-length'
-const adminTotpSecret = process.env.ADMIN_TOTP_SECRET ?? 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'
 const webOrigin = process.env.WEB_ORIGIN ?? 'http://127.0.0.1:4173'
 const productId = randomUUID()
 let pool
@@ -24,13 +23,13 @@ if (!databaseUrl) {
 
   before(async () => {
     await initializeApiDatabase(pool)
-    await pool.query('TRUNCATE inventory_movements, orders, inquiries, customers, products, admin_sessions, admin_totp_uses CASCADE')
+    await pool.query('TRUNCATE inventory_movements, orders, inquiries, customers, products, admin_sessions CASCADE')
     await pool.query(
       `INSERT INTO products (id, sku, name, category, price_cents, quantity, low_stock_threshold)
        VALUES ($1, 'TEST-ROSE-01', 'باقة اختبار', 'باقات', 12500, 5, 2)`,
       [productId],
     )
-    server = createApiServer({ pool, adminEmail, adminPassword, adminTotpSecret, webOrigin, secureCookies: false, clock: () => testTime })
+    server = createApiServer({ pool, adminEmail, adminPassword, webOrigin, secureCookies: false, clock: () => testTime })
     await new Promise((resolve, reject) => {
       server.once('error', reject)
       server.listen(0, '127.0.0.1', resolve)
@@ -46,18 +45,11 @@ if (!databaseUrl) {
   })
 
   async function login() {
-    const secret = Buffer.from('Hello!\xde\xad\xbe\xefHello!\xde\xad\xbe\xef', 'binary')
     testTime = (Math.floor(testTime / 30000) + 2) * 30000
-    const step = Math.floor(testTime / 30000)
-    const counter = Buffer.alloc(8)
-    counter.writeBigUInt64BE(BigInt(step))
-    const digest = createHmac('sha1', secret).update(counter).digest()
-    const offset = digest[digest.length - 1] & 15
-    const code = String((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, '0')
     const response = await fetch(`${baseUrl}/api/v1/admin/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: webOrigin },
-      body: JSON.stringify({ email: adminEmail, password: adminPassword, totpCode: code }),
+      body: JSON.stringify({ email: adminEmail, password: adminPassword }),
     })
     assert.equal(response.status, 200)
     const data = await response.json()
@@ -145,25 +137,12 @@ if (!databaseUrl) {
     const invalid = await fetch(`${baseUrl}/api/v1/admin/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: webOrigin },
-      body: JSON.stringify({ email: adminEmail, password: 'wrong-password', totpCode: '000000' }),
+      body: JSON.stringify({ email: adminEmail, password: 'wrong-password' }),
     })
     assert.equal(invalid.status, 401)
     assert.equal((await invalid.json()).error.code, 'invalid_credentials')
 
     const session = await login()
-    const replayed = await fetch(`${baseUrl}/api/v1/admin/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: webOrigin },
-      body: JSON.stringify({ email: adminEmail, password: adminPassword, totpCode: (() => {
-        const counter = Buffer.alloc(8)
-        counter.writeBigUInt64BE(BigInt(Math.floor(testTime / 30000)))
-        const digest = createHmac('sha1', Buffer.from('Hello!\xde\xad\xbe\xefHello!\xde\xad\xbe\xef', 'binary')).update(counter).digest()
-        const offset = digest[digest.length - 1] & 15
-        return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, '0')
-      })() }),
-    })
-    assert.equal(replayed.status, 401)
-    assert.equal((await replayed.json()).error.code, 'totp_replayed')
     const restored = await fetch(`${baseUrl}/api/v1/admin/session`, { headers: { Cookie: session.cookie, Origin: webOrigin } })
     assert.equal(restored.status, 200)
     session.csrfToken = (await restored.json()).csrfToken

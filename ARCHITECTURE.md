@@ -24,6 +24,6 @@ The API persists public inquiries, consent records, initial order requests, prod
 
 ## Extension boundaries
 
-Payment processing, carrier bookings/tracking, accounting synchronization, product-cost profit reporting, MFA enrollment/recovery, multi-user roles, audit history, and notification delivery are not connected. Do not mark the system production-ready until hosting, backups, privacy/retention, alerting, MFA secret provisioning, and third-party accounts have been configured and tested. Keep provider credentials in the hosting platform's secret store, never in the browser bundle or repository.
+Payment processing, carrier bookings/tracking, accounting synchronization, product-cost profit reporting, multi-user roles, audit history, and notification delivery are not connected. Do not mark the system production-ready until hosting, backups, privacy/retention, alerting, administration credentials, and third-party accounts have been configured and tested. Keep provider credentials in the hosting platform's secret store, never in the browser bundle or repository.
 
 See [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md) for directory-level responsibilities.

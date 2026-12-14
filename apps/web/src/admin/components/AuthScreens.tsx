@@ -8,7 +8,6 @@ interface AdminLoginProps {
 export function AdminLogin({ onSignedIn }: AdminLoginProps) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [totpCode, setTotpCode] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
@@ -22,7 +21,7 @@ export function AdminLogin({ onSignedIn }: AdminLoginProps) {
           setSubmitting(true)
           void apiRequest<{ email: string; csrfToken: string }>('/api/v1/admin/login', {
             method: 'POST',
-            body: JSON.stringify({ email, password, totpCode }),
+            body: JSON.stringify({ email, password }),
           })
             .then((session) => onSignedIn(session.email, session.csrfToken))
             .catch((reason: unknown) => {
@@ -57,25 +56,11 @@ export function AdminLogin({ onSignedIn }: AdminLoginProps) {
             onChange={(event) => setPassword(event.target.value)}
           />
         </label>
-        <label>
-          رمز المصادقة الثنائية
-          <input
-            type="text"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            pattern="[0-9]{6}"
-            minLength={6}
-            maxLength={6}
-            required
-            value={totpCode}
-            onChange={(event) => setTotpCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
-          />
-        </label>
         {error && <p className="form-feedback error" role="alert">{error}</p>}
         <button className="admin-button admin-button-dark" type="submit" disabled={submitting}>
           {submitting ? 'جارٍ التحقق…' : 'دخول آمن'}
         </button>
-        <small>يلزم كلمة المرور ورمز تطبيق المصادقة الثنائية. لا يوجد دخول افتراضي.</small>
+        <small>يلزم البريد الإلكتروني وكلمة المرور. لا يوجد دخول افتراضي.</small>
       </form>
     </div>
   )
