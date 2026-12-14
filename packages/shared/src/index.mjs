@@ -9,6 +9,22 @@ export const PRODUCT_CATEGORIES = Object.freeze([
   'ورد موسمي',
 ])
 
+export const ORDER_STATUSES = Object.freeze([
+  'new',
+  'preparing',
+  'ready',
+  'out_for_delivery',
+  'delivered',
+  'cancelled',
+])
+
+export const INQUIRY_STATUSES = Object.freeze([
+  'new',
+  'in_progress',
+  'resolved',
+  'closed',
+])
+
 export const DEMO_PRODUCTS = Object.freeze([
   { id: 1, name: 'باقة نَسَم', category: 'باقات', price: 49, oldPrice: 59, color: 'blush', label: 'تصميم موسمي', image: '/images/rose-collection.jpg' },
   { id: 2, name: 'وردة الأحلام', category: 'ورد موسمي', price: 35, color: 'lavender', image: '/images/blush-rose.jpg' },

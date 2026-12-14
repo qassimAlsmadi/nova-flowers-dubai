@@ -1,4 +1,4 @@
-.admin-shell{--admin-ink:#382b35;--admin-plum:#714052;--admin-muted:#8b7c85;--admin-line:#eee5e8;--admin-paper:#fbf8f6;min-height:100vh;background:#f8f5f3;color:var(--admin-ink);display:flex;font-family:"Alexandria",Tahoma,Arial,sans-serif}
+.admin-shell{--admin-ink:#382b35;--admin-plum:#714052;--admin-muted:#8b7c85;--admin-line:#eee5e8;--admin-paper:#fbf8f6;min-height:100vh;background:#f8f5f3;color:var(--admin-ink);display:flex;font-family:"Alexandria",Tahoma,Arial,sans-serif;overflow-x:clip}
 .admin-sidebar{position:fixed;z-index:20;right:0;top:0;bottom:0;width:254px;padding:24px 16px 14px;background:#fff;border-left:1px solid var(--admin-line);display:flex;flex-direction:column}
 .admin-brand{height:56px;display:flex;align-items:center;gap:11px;padding:0 10px;color:var(--admin-ink)}
 .admin-brand>span:last-child,.admin-profile>span:nth-child(2){display:flex;flex-direction:column;gap:3px}

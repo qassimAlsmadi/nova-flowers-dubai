@@ -4,12 +4,18 @@ The repository uses npm workspaces to keep the web app, API, and shared definiti
 
 | Path | Responsibility |
 | --- | --- |
-| `apps/web/` | React storefront, API-connected administration, Vite configuration, static assets, and Netlify response headers |
+| `apps/web/src/storefront/` | React storefront components, hooks, API client, content, and styles |
+| `apps/web/src/admin/` | Admin shell, section views, shared controls, hooks, API client, and styles |
 | `apps/api/` | Node HTTP service; public inquiries/order requests and authenticated PostgreSQL-backed admin API |
+| `apps/api/src/routes/` | Public and authenticated admin HTTP route handlers |
+| `apps/api/src/lib/` | Shared validation, crypto, HTTP response, and database mapping helpers |
+| `apps/api/src/domain/` | Order and inquiry states, transitions, and setting keys |
+| `apps/api/src/config.mjs` | Environment configuration validation and runtime flags |
+| `apps/api/src/db.mjs` | PostgreSQL pool and schema initialization |
 | `apps/api/src/schema.sql` | Relational product, customer, inquiry, order, inventory-ledger, TOTP, and session tables |
 | `apps/api/Dockerfile` | Standalone non-root API container for a container hosting provider |
 | `packages/shared/` | Catalog data, currency formatting, route constants, and shared declarations |
-| `tests/` | PostgreSQL API integration tests and shared-data checks |
+| `tests/` | PostgreSQL API integration, unit, and shared-data tests |
 | `security/` | Security baseline and remaining production requirements |
 | `docs/reports/` | Maintained project reports for architecture, quality, security, and deployment |
 | `.github/workflows/` | Automated checks triggered after pushes and on pull requests |

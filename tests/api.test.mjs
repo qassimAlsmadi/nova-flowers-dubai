@@ -3,7 +3,8 @@ import { after, before, test } from 'node:test'
 import { createHmac, randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { API_HEALTH_RESPONSE, API_ROUTES } from '@nova/shared'
-import { createApiServer, initializeApiDatabase } from '../apps/api/src/server.mjs'
+import { createApiServer } from '../apps/api/src/app.mjs'
+import { initializeApiDatabase } from '../apps/api/src/db.mjs'
 
 const databaseUrl = process.env.DATABASE_URL
 const adminEmail = process.env.ADMIN_EMAIL ?? 'admin@example.test'

@@ -1,0 +1,660 @@
+import { randomBytes, randomUUID } from 'node:crypto'
+import {
+  ALLOWED_ORDER_TRANSITIONS,
+  INQUIRY_STATUS_SET,
+  ORDER_STATUS_SET,
+  SETTINGS_KEY_SET,
+} from '../domain/orders.mjs'
+import {
+  createPasswordDigest,
+  decodeBase32,
+  safeEqual,
+  sha256,
+  verifyPassword,
+  verifyTotp,
+} from '../lib/crypto.mjs'
+import {
+  SESSION_COOKIE,
+  getCookie,
+  readJsonBody,
+  sendError,
+  sendJson,
+  setSessionCookie,
+} from '../lib/http.mjs'
+import { mapOrder, mapProduct } from '../lib/mappers.mjs'
+import {
+  integerField,
+  stringField,
+  validateProduct,
+} from '../lib/validation.mjs'
+
+const SESSION_LIFETIME_MS = 8 * 60 * 60 * 1000
+const LOGIN_WINDOW_MS = 15 * 60 * 1000
+const LOGIN_ATTEMPT_LIMIT = 8
+const MAX_TRACKED_ADDRESSES = 10000
+
+const PROVIDERS = Object.freeze({
+  payments: [
+    { id: 'paypal', name: 'PayPal', methods: ['بطاقات دولية', 'PayPal'] },
+    { id: 'paytabs', name: 'PayTabs', methods: ['بطاقات', 'Apple Pay'] },
+    { id: 'telr', name: 'Telr', methods: ['بطاقات', 'Apple Pay', 'Google Pay'] },
+    { id: 'network', name: 'Network International', methods: ['Visa', 'Mastercard', 'Apple Pay'] },
+    { id: 'checkout', name: 'Checkout.com', methods: ['بطاقات', 'Apple Pay', 'Google Pay'] },
+    { id: 'stripe', name: 'Stripe', methods: ['بطاقات', 'Apple Pay', 'Google Pay'] },
+    { id: 'tamara', name: 'Tamara', methods: ['اشترِ الآن وادفع لاحقاً'] },
+    { id: 'tabby', name: 'Tabby', methods: ['تقسيط', 'ادفع لاحقاً'] },
+  ],
+  delivery: [
+    { id: 'aramex', name: 'Aramex', scope: 'دولي ومحلي' },
+    { id: 'quiqup', name: 'Quiqup', scope: 'توصيل سريع في الإمارات' },
+    { id: 'shipa', name: 'Shipa', scope: 'توصيل وإرجاع' },
+    { id: 'jeebly', name: 'Jeebly', scope: 'توصيل محلي في الإمارات' },
+    { id: 'imile', name: 'iMile', scope: 'توصيل التجارة الإلكترونية' },
+    { id: 'emirates_post', name: 'Emirates Post', scope: 'بريد وتوصيل وطني' },
+  ],
+  accounting: [
+    { id: 'zoho', name: 'Zoho Books' },
+    { id: 'xero', name: 'Xero' },
+    { id: 'quickbooks', name: 'QuickBooks' },
+    { id: 'sage', name: 'Sage' },
+  ],
+})
+
+export function createAdminRoutes({
+  pool,
+  adminEmail,
+  adminPassword,
+  adminTotpSecret,
+  secureCookies,
+  clock = Date.now,
+}) {
+  const loginAttempts = new Map()
+  const passwordDigest = adminEmail && adminPassword ? createPasswordDigest(adminPassword) : null
+  if (adminTotpSecret) decodeBase32(adminTotpSecret)
+
+  async function getSession(request) {
+    const token = getCookie(request, SESSION_COOKIE)
+    if (!token || token.length > 200) return null
+    const result = await pool.query(
+      'SELECT admin_email, csrf_hash FROM admin_sessions WHERE token_hash = $1 AND expires_at > NOW()',
+      [sha256(token)],
+    )
+    if (result.rowCount !== 1) return null
+    return { email: result.rows[0].admin_email, csrfHash: result.rows[0].csrf_hash }
+  }
+
+  async function requireAdmin(request, response, { write = false } = {}) {
+    const session = await getSession(request)
+    if (!session) {
+      sendError(response, 401, 'unauthorized', 'سجّل الدخول للمتابعة.')
+      return null
+    }
+    if (write && !safeEqual(sha256(request.headers['x-csrf-token'] ?? ''), session.csrfHash)) {
+      sendError(response, 403, 'csrf_invalid', 'تعذر التحقق من الطلب. حدّث الصفحة وحاول مجدداً.')
+      return null
+    }
+    return session
+  }
+
+  function registerFailedLogin(address, now) {
+    const current = loginAttempts.get(address) ?? { count: 0, expiresAt: now + LOGIN_WINDOW_MS }
+    current.count += 1
+    loginAttempts.set(address, current)
+  }
+
+  async function handleLogin(request, response) {
+    if (!adminEmail || !adminPassword || !adminTotpSecret || !passwordDigest) {
+      sendError(
+        response,
+        503,
+        'admin_unconfigured',
+        'لم يتم إعداد كلمة المرور والمصادقة الثنائية لمدير النظام على الخادم.',
+      )
+      return
+    }
+
+    const remoteAddress = request.socket.remoteAddress ?? 'unknown'
+    const now = clock()
+    for (const [address, attempt] of loginAttempts) {
+      if (attempt.expiresAt <= now) loginAttempts.delete(address)
+    }
+    const activeAttempts = loginAttempts.get(remoteAddress)
+    if (
+      activeAttempts?.count >= LOGIN_ATTEMPT_LIMIT ||
+      (!activeAttempts && loginAttempts.size >= MAX_TRACKED_ADDRESSES)
+    ) {
+      const retryAt = activeAttempts?.expiresAt ?? now + LOGIN_WINDOW_MS
+      response.setHeader('Retry-After', String(Math.max(1, Math.ceil((retryAt - now) / 1000))))
+      sendError(
+        response,
+        429,
+        'login_rate_limited',
+        'محاولات دخول كثيرة. انتظر قليلاً ثم حاول مجدداً.',
+      )
+      return
+    }
+
+    const body = await readJsonBody(request)
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
+    const password = typeof body.password === 'string' ? body.password : ''
+    const totpStep = verifyTotp(adminTotpSecret, body.totpCode, now)
+    const validCredentials =
+      safeEqual(email, adminEmail.toLowerCase()) &&
+      (await verifyPassword(password, passwordDigest.salt, passwordDigest.hash))
+
+    if (!validCredentials || totpStep === null) {
+      registerFailedLogin(remoteAddress, now)
+      sendError(
+        response,
+        401,
+        'invalid_credentials',
+        'بيانات الدخول أو رمز المصادقة الثنائية غير صحيحة.',
+      )
+      return
+    }
+
+    const acceptedStep = await pool.query(
+      `INSERT INTO admin_totp_uses (admin_email, last_step) VALUES ($1,$2)
+       ON CONFLICT (admin_email) DO UPDATE SET last_step = EXCLUDED.last_step
+       WHERE admin_totp_uses.last_step < EXCLUDED.last_step RETURNING last_step`,
+      [adminEmail, totpStep],
+    )
+    if (!acceptedStep.rowCount) {
+      registerFailedLogin(remoteAddress, now)
+      sendError(response, 401, 'totp_replayed', 'رمز المصادقة استُخدم مسبقاً. انتظر الرمز التالي.')
+      return
+    }
+
+    loginAttempts.delete(remoteAddress)
+    const token = randomBytes(32).toString('base64url')
+    const csrf = randomBytes(32).toString('base64url')
+    const expiresAt = new Date(now + SESSION_LIFETIME_MS)
+    await pool.query('DELETE FROM admin_sessions WHERE expires_at <= NOW()')
+    await pool.query(
+      'INSERT INTO admin_sessions (token_hash, csrf_hash, admin_email, expires_at) VALUES ($1, $2, $3, $4)',
+      [sha256(token), sha256(csrf), adminEmail, expiresAt],
+    )
+    setSessionCookie(response, token, secureCookies, Math.floor(SESSION_LIFETIME_MS / 1000))
+    sendJson(response, 200, { email: adminEmail, csrfToken: csrf, expiresAt })
+  }
+
+  async function handleLogout(request, response) {
+    const session = await requireAdmin(request, response, { write: true })
+    if (!session) return
+    const token = getCookie(request, SESSION_COOKIE)
+    await pool.query('DELETE FROM admin_sessions WHERE token_hash = $1', [sha256(token)])
+    setSessionCookie(response, '', secureCookies)
+    sendJson(response, 200, { ok: true })
+  }
+
+  async function handleSession(request, response, method) {
+    const session = await getSession(request)
+    if (!session) {
+      sendError(response, 401, 'unauthorized', 'سجّل الدخول للمتابعة.')
+      return
+    }
+    const csrfToken = randomBytes(32).toString('base64url')
+    await pool.query('UPDATE admin_sessions SET csrf_hash = $1 WHERE token_hash = $2', [
+      sha256(csrfToken),
+      sha256(getCookie(request, SESSION_COOKIE)),
+    ])
+    sendJson(response, 200, { email: session.email, csrfToken }, method)
+  }
+
+  async function handleDashboard(response) {
+    const [sales, orderCounts, products, latestOrders, dailySales, topProducts] =
+      await Promise.all([
+        pool.query(`SELECT COALESCE(SUM(total_cents) FILTER (WHERE status <> 'cancelled'), 0)::int AS total_cents,
+          COUNT(*)::int AS order_count,
+          COUNT(*) FILTER (WHERE status <> 'cancelled')::int AS sale_order_count,
+          COUNT(*) FILTER (WHERE status = 'new')::int AS new_order_count
+          FROM orders WHERE created_at >= date_trunc('day', NOW())`),
+        pool.query(
+          `SELECT status, COUNT(*)::int AS count FROM orders WHERE created_at >= NOW() - INTERVAL '7 days' GROUP BY status`,
+        ),
+        pool.query(`SELECT COUNT(*) FILTER (WHERE quantity <= low_stock_threshold)::int AS low_stock_count,
+          COUNT(*) FILTER (WHERE quantity = 0)::int AS out_of_stock_count FROM products WHERE active = TRUE`),
+        pool.query(`SELECT o.*, c.name AS customer_name, c.phone AS customer_phone FROM orders o
+          JOIN customers c ON c.id = o.customer_id ORDER BY o.created_at DESC LIMIT 5`),
+        pool.query(`SELECT to_char(created_at, 'Dy') AS label,
+          date_trunc('day', created_at) AS day,
+          COALESCE(SUM(total_cents) FILTER (WHERE status <> 'cancelled'), 0)::int AS sales_cents,
+          COUNT(*) FILTER (WHERE status <> 'cancelled')::int AS orders_count
+          FROM orders WHERE created_at >= date_trunc('day', NOW()) - INTERVAL '6 days'
+          GROUP BY 1, 2 ORDER BY 2`),
+        pool.query(`SELECT item->>'name' AS name,
+          SUM((item->>'quantity')::int)::int AS quantity,
+          SUM((item->>'quantity')::int * (item->>'unitPriceCents')::int)::int AS revenue_cents
+          FROM orders o CROSS JOIN LATERAL jsonb_array_elements(o.items) AS item
+          WHERE o.status <> 'cancelled' AND o.created_at >= NOW() - INTERVAL '7 days'
+          GROUP BY item->>'name' ORDER BY revenue_cents DESC LIMIT 5`),
+      ])
+    sendJson(response, 200, {
+      salesTodayCents: sales.rows[0].total_cents,
+      ordersToday: sales.rows[0].order_count,
+      saleOrdersToday: sales.rows[0].sale_order_count,
+      newOrdersToday: sales.rows[0].new_order_count,
+      ordersLast7Days: orderCounts.rows,
+      lowStockCount: products.rows[0].low_stock_count,
+      outOfStockCount: products.rows[0].out_of_stock_count,
+      recentOrders: latestOrders.rows.map(mapOrder),
+      dailySales: dailySales.rows,
+      topProducts: topProducts.rows,
+    })
+  }
+
+  async function handleListOrders(requestUrl, response) {
+    const status = requestUrl.searchParams.get('status')
+    const query = requestUrl.searchParams.get('q')?.trim().slice(0, 100) ?? ''
+    const { rows } = await pool.query(
+      `SELECT o.*, c.name AS customer_name, c.phone AS customer_phone FROM orders o
+       JOIN customers c ON c.id = o.customer_id
+       WHERE ($1::text IS NULL OR o.status = $1)
+       AND ($2 = '' OR o.order_number ILIKE '%' || $2 || '%' OR c.name ILIKE '%' || $2 || '%' OR c.phone ILIKE '%' || $2 || '%')
+       ORDER BY o.created_at DESC LIMIT 100`,
+      [status || null, query],
+    )
+    sendJson(response, 200, { orders: rows.map(mapOrder) })
+  }
+
+  async function handleUpdateOrder(request, response, orderId, session) {
+    const body = await readJsonBody(request)
+    if (!ORDER_STATUS_SET.has(body.status)) {
+      sendError(response, 422, 'validation_failed', 'حالة الطلب غير صالحة.')
+      return
+    }
+
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      const existing = await client.query('SELECT * FROM orders WHERE id = $1 FOR UPDATE', [orderId])
+      if (existing.rowCount === 0) {
+        await client.query('ROLLBACK')
+        sendError(response, 404, 'order_not_found', 'الطلب غير موجود.')
+        return
+      }
+      const current = existing.rows[0]
+      if (!ALLOWED_ORDER_TRANSITIONS[current.status].has(body.status)) {
+        await client.query('ROLLBACK')
+        sendError(response, 409, 'invalid_transition', 'لا يمكن نقل الطلب إلى هذه الحالة.')
+        return
+      }
+      if (current.status === 'new' && body.status === 'preparing') {
+        for (const item of current.items) {
+          const { rows } = await client.query(
+            'UPDATE products SET quantity = quantity - $1, updated_at = NOW() WHERE id = $2 AND active = TRUE AND quantity >= $1 RETURNING id, quantity',
+            [item.quantity, item.productId],
+          )
+          if (!rows[0]) {
+            await client.query('ROLLBACK')
+            sendError(response, 409, 'insufficient_stock', `المخزون غير كافٍ للمنتج ${item.name}.`)
+            return
+          }
+          await client.query(
+            'INSERT INTO inventory_movements (id, product_id, delta, reason, actor) VALUES ($1,$2,$3,$4,$5)',
+            [
+              randomUUID(),
+              item.productId,
+              -item.quantity,
+              `حجز الطلب ${current.order_number}`,
+              session.email,
+            ],
+          )
+        }
+        await client.query('UPDATE orders SET inventory_reserved = TRUE WHERE id = $1', [orderId])
+      }
+      if (body.status === 'cancelled' && current.inventory_reserved) {
+        for (const item of current.items) {
+          await client.query(
+            'UPDATE products SET quantity = quantity + $1, updated_at = NOW() WHERE id = $2',
+            [item.quantity, item.productId],
+          )
+          await client.query(
+            'INSERT INTO inventory_movements (id, product_id, delta, reason, actor) VALUES ($1,$2,$3,$4,$5)',
+            [
+              randomUUID(),
+              item.productId,
+              item.quantity,
+              `إرجاع مخزون الطلب ${current.order_number}`,
+              session.email,
+            ],
+          )
+        }
+      }
+      await client.query(
+        `UPDATE orders SET status = $1, updated_at = NOW(),
+         inventory_reserved = CASE WHEN $1 = 'cancelled' THEN FALSE WHEN $1 = 'preparing' THEN TRUE ELSE inventory_reserved END,
+         delivery_status = CASE WHEN $1 = 'out_for_delivery' THEN 'in_transit' WHEN $1 = 'delivered' THEN 'delivered' ELSE delivery_status END
+         WHERE id = $2`,
+        [body.status, orderId],
+      )
+      const order = await client.query(
+        'SELECT o.*, c.name AS customer_name, c.phone AS customer_phone FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = $1',
+        [orderId],
+      )
+      await client.query('COMMIT')
+      sendJson(response, 200, { order: mapOrder(order.rows[0]) })
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally {
+      client.release()
+    }
+  }
+
+  async function handleListProducts(response) {
+    const { rows } = await pool.query('SELECT * FROM products ORDER BY created_at DESC')
+    sendJson(response, 200, { products: rows.map(mapProduct) })
+  }
+
+  async function handleCreateProduct(request, response) {
+    const body = await readJsonBody(request)
+    const errors = validateProduct(body)
+    if (errors.length) {
+      sendError(response, 422, 'validation_failed', errors[0])
+      return
+    }
+    const id = randomUUID()
+    const { rows } = await pool.query(
+      `INSERT INTO products (id, sku, name, category, price_cents, image, quantity, low_stock_threshold)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+      [
+        id,
+        body.sku.trim(),
+        body.name.trim(),
+        body.category.trim(),
+        body.priceCents,
+        body.image ?? '',
+        body.quantity,
+        body.lowStockThreshold,
+      ],
+    )
+    sendJson(response, 201, { product: mapProduct(rows[0]) })
+  }
+
+  async function handleUpdateProduct(request, response, productId) {
+    const body = await readJsonBody(request)
+    if ('quantity' in body) {
+      sendError(
+        response,
+        422,
+        'validation_failed',
+        'استخدم تسوية المخزون لتسجيل تغييرات الكمية.',
+      )
+      return
+    }
+    const errors = validateProduct(body, { partial: true })
+    if (errors.length || Object.keys(body).length === 0) {
+      sendError(
+        response,
+        422,
+        'validation_failed',
+        errors[0] ?? 'Provide at least one product field.',
+      )
+      return
+    }
+    const fields = {
+      sku: 'sku',
+      name: 'name',
+      category: 'category',
+      priceCents: 'price_cents',
+      image: 'image',
+      active: 'active',
+      quantity: 'quantity',
+      lowStockThreshold: 'low_stock_threshold',
+    }
+    const updates = Object.entries(fields).filter(([key]) => key in body)
+    const values = updates.map(([key]) =>
+      key === 'sku' || key === 'name' || key === 'category' ? body[key].trim() : body[key],
+    )
+    const assignments = updates.map(([, column], index) => `${column} = $${index + 1}`)
+    values.push(productId)
+    const { rows } = await pool.query(
+      `UPDATE products SET ${assignments.join(', ')}, updated_at = NOW() WHERE id = $${values.length} RETURNING *`,
+      values,
+    )
+    if (!rows[0]) {
+      sendError(response, 404, 'product_not_found', 'المنتج غير موجود.')
+      return
+    }
+    sendJson(response, 200, { product: mapProduct(rows[0]) })
+  }
+
+  async function handleListInventory(response) {
+    const { rows } = await pool.query('SELECT * FROM products ORDER BY quantity ASC, name ASC')
+    sendJson(response, 200, { inventory: rows.map(mapProduct) })
+  }
+
+  async function handleAdjustInventory(request, response, productId, session) {
+    const body = await readJsonBody(request)
+    const errors = [
+      integerField(body.delta, 'delta', { min: -1000000, max: 1000000 }),
+      stringField(body.reason, 'reason', { max: 200 }),
+    ].filter(Boolean)
+    if (errors.length || body.delta === 0) {
+      sendError(response, 422, 'validation_failed', errors[0] ?? 'delta cannot be zero.')
+      return
+    }
+
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      const { rows } = await client.query('SELECT * FROM products WHERE id = $1 FOR UPDATE', [
+        productId,
+      ])
+      if (!rows[0]) {
+        await client.query('ROLLBACK')
+        sendError(response, 404, 'product_not_found', 'المنتج غير موجود.')
+        return
+      }
+      const nextQuantity = rows[0].quantity + body.delta
+      if (nextQuantity < 0) {
+        await client.query('ROLLBACK')
+        sendError(response, 409, 'insufficient_stock', 'لا يمكن أن تصبح الكمية سالبة.')
+        return
+      }
+      await client.query('UPDATE products SET quantity = $1, updated_at = NOW() WHERE id = $2', [
+        nextQuantity,
+        productId,
+      ])
+      await client.query(
+        'INSERT INTO inventory_movements (id, product_id, delta, reason, actor) VALUES ($1,$2,$3,$4,$5)',
+        [randomUUID(), productId, body.delta, body.reason.trim(), session.email],
+      )
+      await client.query('COMMIT')
+      const updated = await client.query('SELECT * FROM products WHERE id = $1', [productId])
+      sendJson(response, 200, { product: mapProduct(updated.rows[0]) })
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally {
+      client.release()
+    }
+  }
+
+  async function handleListCustomers(response) {
+    const { rows } = await pool.query(
+      `SELECT c.id, c.name, c.phone, c.created_at, COUNT(o.id)::int AS order_count
+       FROM customers c LEFT JOIN orders o ON o.customer_id = c.id
+       GROUP BY c.id ORDER BY c.created_at DESC LIMIT 100`,
+    )
+    sendJson(response, 200, { customers: rows })
+  }
+
+  async function handleListInquiries(response) {
+    const { rows } = await pool.query(
+      `SELECT i.id, i.topic, i.message, i.status, i.created_at, c.name AS customer_name, c.phone AS customer_phone
+       FROM inquiries i JOIN customers c ON c.id = i.customer_id ORDER BY i.created_at DESC LIMIT 100`,
+    )
+    sendJson(response, 200, { inquiries: rows })
+  }
+
+  async function handleUpdateInquiry(request, response, inquiryId) {
+    const body = await readJsonBody(request)
+    if (!INQUIRY_STATUS_SET.has(body.status)) {
+      sendError(response, 422, 'validation_failed', 'حالة الاستفسار غير صالحة.')
+      return
+    }
+    const result = await pool.query(
+      'UPDATE inquiries SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING id, topic, message, status, created_at',
+      [body.status, inquiryId],
+    )
+    if (!result.rows[0]) {
+      sendError(response, 404, 'inquiry_not_found', 'الاستفسار غير موجود.')
+      return
+    }
+    sendJson(response, 200, { inquiry: result.rows[0] })
+  }
+
+  async function handleReports(response) {
+    const [summary, daily, statusCounts, topProducts] = await Promise.all([
+      pool.query(`SELECT COUNT(*)::int AS orders_count,
+        COALESCE(SUM(total_cents) FILTER (WHERE status NOT IN ('cancelled')), 0)::int AS gross_sales_cents,
+        COALESCE(SUM(total_cents) FILTER (WHERE payment_status = 'paid'), 0)::int AS paid_sales_cents,
+        COUNT(DISTINCT customer_id)::int AS customer_count,
+        COUNT(*) FILTER (WHERE status = 'cancelled')::int AS cancelled_count,
+        CASE WHEN COUNT(*) FILTER (WHERE status NOT IN ('cancelled')) > 0
+          THEN (SUM(total_cents) FILTER (WHERE status NOT IN ('cancelled')) / COUNT(*) FILTER (WHERE status NOT IN ('cancelled')))::int
+          ELSE 0 END AS average_order_cents
+        FROM orders WHERE created_at >= NOW() - INTERVAL '7 days'`),
+      pool.query(`SELECT to_char(created_at, 'Dy') AS label,
+        date_trunc('day', created_at) AS day,
+        COALESCE(SUM(total_cents) FILTER (WHERE status <> 'cancelled'), 0)::int AS sales_cents,
+        COUNT(*)::int AS orders_count
+        FROM orders WHERE created_at >= NOW() - INTERVAL '7 days'
+        GROUP BY 1, 2 ORDER BY 2`),
+      pool.query(`SELECT status, COUNT(*)::int AS count FROM orders
+        WHERE created_at >= NOW() - INTERVAL '7 days' GROUP BY status`),
+      pool.query(`SELECT item->>'name' AS name,
+        SUM((item->>'quantity')::int)::int AS quantity,
+        SUM((item->>'quantity')::int * (item->>'unitPriceCents')::int)::int AS revenue_cents
+        FROM orders o CROSS JOIN LATERAL jsonb_array_elements(o.items) AS item
+        WHERE o.status <> 'cancelled' AND o.created_at >= NOW() - INTERVAL '7 days'
+        GROUP BY item->>'name' ORDER BY revenue_cents DESC LIMIT 5`),
+    ])
+    sendJson(response, 200, {
+      period: '7d',
+      ...summary.rows[0],
+      daily: daily.rows,
+      statusCounts: statusCounts.rows,
+      topProducts: topProducts.rows,
+    })
+  }
+
+  async function handleGetSettings(response) {
+    const { rows } = await pool.query('SELECT key, value FROM app_settings')
+    const values = Object.fromEntries(rows.map((row) => [row.key, row.value]))
+    sendJson(response, 200, { settings: values, providers: PROVIDERS })
+  }
+
+  async function handleUpdateSettings(request, response) {
+    const body = await readJsonBody(request)
+    if (!body.key || typeof body.key !== 'string' || body.key.length > 80) {
+      sendError(response, 422, 'validation_failed', 'مفتاح الإعداد غير صالح.')
+      return
+    }
+    if (!SETTINGS_KEY_SET.has(body.key)) {
+      sendError(response, 422, 'validation_failed', 'قسم الإعداد غير مدعوم.')
+      return
+    }
+    if (!body.value || typeof body.value !== 'object' || Array.isArray(body.value)) {
+      sendError(response, 422, 'validation_failed', 'قيمة الإعداد غير صالحة.')
+      return
+    }
+    const { rows } = await pool.query(
+      `INSERT INTO app_settings (key, value, updated_at) VALUES ($1,$2::jsonb,NOW())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
+       RETURNING key, value`,
+      [body.key, JSON.stringify(body.value)],
+    )
+    sendJson(response, 200, { setting: rows[0] })
+  }
+
+  return {
+    async handle({ request, response, method, path, url }) {
+      if (path === '/api/v1/admin/login' && method === 'POST') {
+        await handleLogin(request, response)
+        return true
+      }
+      if (path === '/api/v1/admin/logout' && method === 'POST') {
+        await handleLogout(request, response)
+        return true
+      }
+      if (path === '/api/v1/admin/session' && (method === 'GET' || method === 'HEAD')) {
+        await handleSession(request, response, method)
+        return true
+      }
+      if (!path.startsWith('/api/v1/admin/')) return false
+
+      const write = method === 'POST' || method === 'PATCH'
+      const session = await requireAdmin(request, response, { write })
+      if (!session) return true
+
+      if (path === '/api/v1/admin/dashboard' && method === 'GET') {
+        await handleDashboard(response)
+        return true
+      }
+      if (path === '/api/v1/admin/orders' && method === 'GET') {
+        await handleListOrders(url, response)
+        return true
+      }
+      const orderMatch = path.match(/^\/api\/v1\/admin\/orders\/([0-9a-f-]{36})$/i)
+      if (orderMatch && method === 'PATCH') {
+        await handleUpdateOrder(request, response, orderMatch[1], session)
+        return true
+      }
+      if (path === '/api/v1/admin/products' && method === 'GET') {
+        await handleListProducts(response)
+        return true
+      }
+      if (path === '/api/v1/admin/products' && method === 'POST') {
+        await handleCreateProduct(request, response)
+        return true
+      }
+      const productMatch = path.match(/^\/api\/v1\/admin\/products\/([0-9a-f-]{36})$/i)
+      if (productMatch && method === 'PATCH') {
+        await handleUpdateProduct(request, response, productMatch[1])
+        return true
+      }
+      if (path === '/api/v1/admin/inventory' && method === 'GET') {
+        await handleListInventory(response)
+        return true
+      }
+      const inventoryMatch = path.match(
+        /^\/api\/v1\/admin\/inventory\/([0-9a-f-]{36})\/adjust$/i,
+      )
+      if (inventoryMatch && method === 'POST') {
+        await handleAdjustInventory(request, response, inventoryMatch[1], session)
+        return true
+      }
+      if (path === '/api/v1/admin/customers' && method === 'GET') {
+        await handleListCustomers(response)
+        return true
+      }
+      if (path === '/api/v1/admin/inquiries' && method === 'GET') {
+        await handleListInquiries(response)
+        return true
+      }
+      const inquiryMatch = path.match(/^\/api\/v1\/admin\/inquiries\/([0-9a-f-]{36})$/i)
+      if (inquiryMatch && method === 'PATCH') {
+        await handleUpdateInquiry(request, response, inquiryMatch[1])
+        return true
+      }
+      if (path === '/api/v1/admin/reports' && method === 'GET') {
+        await handleReports(response)
+        return true
+      }
+      if (path === '/api/v1/admin/settings' && method === 'GET') {
+        await handleGetSettings(response)
+        return true
+      }
+      if (path === '/api/v1/admin/settings' && method === 'PATCH') {
+        await handleUpdateSettings(request, response)
+        return true
+      }
+
+      sendError(response, 404, 'not_found', 'المسار غير موجود.')
+      return true
+    },
+  }
+}
